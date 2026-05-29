@@ -1,0 +1,30 @@
+{
+  "DVTSourceControlWorkspaceBlueprintPrimaryRemoteRepositoryKey" : "DA9FECD22815F6B5036F263A21D1978E9BE0D383",
+  "DVTSourceControlWorkspaceBlueprintWorkingCopyRepositoryLocationsKey" : {
+
+  },
+  "DVTSourceControlWorkspaceBlueprintWorkingCopyStatesKey" : {
+    "6B5D1DE462D521A98972DF70F1147E20268C546A" : 0,
+    "DA9FECD22815F6B5036F263A21D1978E9BE0D383" : 0
+  },
+  "DVTSourceControlWorkspaceBlueprintIdentifierKey" : "C850E319-6C51-4124-A657-96C63A2A5985",
+  "DVTSourceControlWorkspaceBlueprintWorkingCopyPathsKey" : {
+    "6B5D1DE462D521A98972DF70F1147E20268C546A" : "..\/..\/addons\/ofxTween",
+    "DA9FECD22815F6B5036F263A21D1978E9BE0D383" : "TwoZig_iPhone\/"
+  },
+  "DVTSourceControlWorkspaceBlueprintNameKey" : "Rivulet_iPhone",
+  "DVTSourceControlWorkspaceBlueprintVersion" : 204,
+  "DVTSourceControlWorkspaceBlueprintRelativePathToProjectKey" : "Rivulet_iPhone.xcodeproj",
+  "DVTSourceControlWorkspaceBlueprintRemoteRepositoriesKey" : [
+    {
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositoryURLKey" : "https:\/\/github.com\/arturoc\/ofxTween",
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositorySystemKey" : "com.apple.dt.Xcode.sourcecontrol.Git",
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositoryIdentifierKey" : "6B5D1DE462D521A98972DF70F1147E20268C546A"
+    },
+    {
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositoryURLKey" : "https:\/\/github.com\/laserpilot\/TwoZig_iPhone.git",
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositorySystemKey" : "com.apple.dt.Xcode.sourcecontrol.Git",
+      "DVTSourceControlWorkspaceBlueprintRemoteRepositoryIdentifierKey" : "DA9FECD22815F6B5036F263A21D1978E9BE0D383"
+    }
+  ]
+}

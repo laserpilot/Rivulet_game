@@ -7,6 +7,7 @@ import { Player } from "./Player.js";
 import { Input } from "./Input.js";
 import { ParticleSystem } from "./Particles.js";
 import { EnemyField } from "./Enemies.js";
+import { Backdrop } from "./Backdrop.js";
 import { addCommas } from "./util.js";
 
 const LEAD_OFFSET = 80;     // ships sit above the thumbs (ofApp triDisplace)
@@ -16,7 +17,7 @@ const HIDDEN = { x: VW / 2, y: -500 };
 const STATE = { START: "START", COUNTDOWN: "COUNTDOWN", PLAYING: "PLAYING", GAMEOVER: "GAMEOVER" };
 
 new p5((p) => {
-  let env, logic, player, input, particles, enemies;
+  let env, logic, player, input, particles, enemies, backdrop, scanlines;
   let state = STATE.START;
   let countdownT = 0;
   // virtual->screen transform
@@ -26,6 +27,8 @@ new p5((p) => {
   let prevLeftHit = false, prevRightHit = false;
   let prevEnemyL = false, prevEnemyR = false;
   let emberAccum = 0;            // throttles near-miss embers
+  // level-transition flair
+  let lastLevel = 0, flashV = 0, bannerT = 0, bannerLevel = 0;
 
   p.setup = () => {
     const c = p.createCanvas(p.windowWidth, p.windowHeight);
@@ -36,6 +39,8 @@ new p5((p) => {
     player = new Player(p);
     particles = new ParticleSystem(p);
     enemies = new EnemyField(p);
+    backdrop = new Backdrop(p);
+    scanlines = makeScanlines();
     input = new Input();
     input.attach(c.elt);
     computeTransform();
@@ -81,7 +86,10 @@ new p5((p) => {
     env.update(dt60);
     const tint = env.getLevelColor();
     shake = Math.max(0, shake - 0.05 * dt60);
+    flashV = Math.max(0, flashV - 0.05 * dt60);
+    bannerT = Math.max(0, bannerT - dt60 / 60);
     particles.update(dt60);
+    backdrop.update(dt60);
 
     if (state === STATE.PLAYING) {
       logic.checkCollisions(env, leftPt, rightPt);
@@ -94,6 +102,14 @@ new p5((p) => {
       logic.enemyHit = ehL || ehR;
 
       logic.update(dt60, f.count);
+
+      // Level-up flair.
+      if (logic.level > lastLevel) {
+        lastLevel = logic.level;
+        flashV = 1; bannerT = 1.8; bannerLevel = logic.level;
+        shake = Math.min(1.2, shake + 0.4);
+        backdrop.surge();
+      }
 
       // --- juice events ---
       if (logic.leftWallHit && !prevLeftHit) triggerHit(leftPt);
@@ -118,22 +134,23 @@ new p5((p) => {
     }
     prevLeftHit = logic.leftWallHit; prevRightHit = logic.rightWallHit;
 
-    // --- render world ---
+    const inGame = state === STATE.PLAYING || state === STATE.COUNTDOWN;
+
+    // --- render world (shaken) ---
     p.push();
     p.translate(tx, ty);
     p.scale(scale);
-    // Screen shake (in virtual space) — spikes on wall hits, decays.
     if (shake > 0.001) {
       const m = shake * shake * 26;
       p.translate((Math.random() * 2 - 1) * m, (Math.random() * 2 - 1) * m);
     }
-    // Clip-ish: fill virtual bg
     p.noStroke();
     p.fill(0);
     p.rect(0, 0, VW, VH);
 
+    backdrop.draw(tint);
+
     // Only show safe/hit feedback while in-game; the menu shows calm rivers.
-    const inGame = state === STATE.PLAYING || state === STATE.COUNTDOWN;
     env.draw(
       inGame && logic.leftInSafe, inGame && logic.rightInSafe,
       inGame && logic.leftWallHit, inGame && logic.rightWallHit
@@ -148,8 +165,25 @@ new p5((p) => {
       );
     }
     particles.draw();
+    p.pop();
 
+    // --- overlays + UI (stable, not shaken) ---
+    p.push();
+    p.translate(tx, ty);
+    p.scale(scale);
+    // Level-up flash wash.
+    if (flashV > 0.001) {
+      p.push();
+      p.blendMode(p.ADD);
+      p.noStroke();
+      p.fill(tint[0], tint[1], tint[2], 150 * flashV);
+      p.rect(0, 0, VW, VH);
+      p.pop();
+    }
+    drawVignette();
+    p.image(scanlines, 0, 0, VW, VH);
     drawHUD();
+    if (bannerT > 0.001) drawLevelBanner();
     p.pop();
 
     // letterbox bars (outside virtual area)
@@ -259,6 +293,45 @@ new p5((p) => {
     p.pop();
   }
 
+  // ------------------------------------------------------------------ post-fx
+  // Cached scanline overlay (CRT feel) — drawn once into an offscreen buffer.
+  function makeScanlines() {
+    const g = p.createGraphics(VW, VH);
+    g.clear();
+    g.stroke(0, 0, 0, 55);
+    g.strokeWeight(1);
+    for (let y = 0; y < VH; y += 3) g.line(0, y, VW, y);
+    return g;
+  }
+
+  // Radial vignette via the raw 2D context (respects the active p5 transform).
+  function drawVignette() {
+    const ctx = p.drawingContext;
+    const g = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.32, VW / 2, VH / 2, VH * 0.82);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(1, "rgba(0,0,0,0.55)");
+    ctx.save();
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VW, VH);
+    ctx.restore();
+  }
+
+  function drawLevelBanner() {
+    const fadeIn = Math.max(0, Math.min(1, (1.8 - bannerT) / 0.15));
+    const fadeOut = Math.max(0, Math.min(1, bannerT / 0.6));
+    const a = Math.min(fadeIn, fadeOut);
+    p.push();
+    p.textAlign(p.CENTER, p.CENTER);
+    const tint = env.getLevelColor();
+    p.fill(tint[0], tint[1], tint[2], 200 * a);
+    p.textSize(78);
+    p.text("LEVEL " + bannerLevel, VW / 2, VH * 0.26);
+    p.fill(255, 255, 255, 255 * a);
+    p.textSize(76);
+    p.text("LEVEL " + bannerLevel, VW / 2, VH * 0.26);
+    p.pop();
+  }
+
   // ----------------------------------------------------------------- juice fx
   function triggerHit(pt) {
     shake = Math.min(1.2, shake + 0.8);
@@ -294,6 +367,7 @@ new p5((p) => {
       logic.reset();
       enemies.reset();
       prevEnemyL = prevEnemyR = false;
+      lastLevel = 0; flashV = 0; bannerT = 0;
       countdownT = 0;
       env.prevLevel = -1;
       env.setLevel(0);

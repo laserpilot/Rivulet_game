@@ -87,25 +87,39 @@ export class EnemyField {
 
   draw() {
     const p = this.p;
-    p.push();
-    p.blendMode(p.ADD);
     for (const e of this.enemies) {
       const fade = clamp(e.y / FADE_DIST, 0, 1);          // fade in at the top
       const pulse = 0.7 + 0.3 * Math.sin(this.p.millis() * 0.012 + e.oscPhase);
       p.push();
       p.translate(e.x, e.y);
       p.rotate(e.rot);
+
+      // 1) Additive outer aura (danger bloom) — drawn first so the dark ring
+      //    below cuts through it and keeps the body crisp.
+      p.blendMode(p.ADD);
       p.noStroke();
-      // Hot danger glow (red-orange), readable over any level hue.
-      for (let g = 3; g >= 1; g--) {
-        p.fill(255, 90, 50, 40 * fade * pulse);
-        this._spike(0, 0, e.radius + g * 8);
+      for (let g = 2; g >= 1; g--) {
+        p.fill(255, 90, 50, 38 * fade * pulse);
+        this._spike(0, 0, e.radius * (1.35 + g * 0.18));
       }
-      p.fill(255, 200, 150, 230 * fade);
-      this._spike(0, 0, e.radius * 0.7);
+
+      // 2) Solid dark backing — punches a hole in the ribbon so the enemy
+      //    reads against any color (the requested black-outline contrast).
+      p.blendMode(p.BLEND);
+      p.fill(0, 0, 0, 235 * fade);
+      this._spike(0, 0, e.radius * 1.18);
+
+      // 3) Bright solid body + crisp outline (opaque, not additive).
+      p.stroke(255, 120, 90, 255 * fade);
+      p.strokeWeight(3);
+      p.fill(255, 225, 200, 255 * fade);
+      this._spike(0, 0, e.radius * 0.75);
+      p.noStroke();
+      p.fill(255, 90, 70, 230 * fade * pulse);
+      this._spike(0, 0, e.radius * 0.34);
+
       p.pop();
     }
-    p.pop();
     p.blendMode(p.BLEND);
   }
 

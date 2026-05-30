@@ -59,6 +59,10 @@ export class Environment {
     this.prevLevel = -1;
     this.scrollAccum = 0;
 
+    // Mode difficulty modifiers (easy = wider/slower, hard = narrower/faster).
+    this.modeSpeedMul = 1;
+    this.modeWidthMul = 1;
+
     // Hit/safe fade counters (animation), 0..1.
     this.leftHitC = 0; this.rightHitC = 0;
     this.leftSafeC = 0; this.rightSafeC = 0;
@@ -66,6 +70,12 @@ export class Environment {
     // Built geometry (filled each frame).
     this.wallL = []; this.innerL = [];
     this.wallR = []; this.innerR = [];
+  }
+
+  setMode(mode) {
+    if (mode === "easy") { this.modeSpeedMul = 0.85; this.modeWidthMul = 1.4; }
+    else if (mode === "hard") { this.modeSpeedMul = 1.15; this.modeWidthMul = 0.82; }
+    else { this.modeSpeedMul = 1; this.modeWidthMul = 1; }
   }
 
   setLevel(level) {
@@ -128,14 +138,14 @@ export class Environment {
   _buildGeometry() {
     this.wallL.length = 0; this.innerL.length = 0;
     this.wallR.length = 0; this.innerR.length = 0;
-    const sa = Math.max(0.5, this.speedAdv);
+    const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
 
     // Sweep amplitude grows with the level's noiseAmpl: gentle/centered early,
     // full-canvas sweep later. With amp <= 1 the position fraction stays within
     // [0,1] without clamping, so walls never flatten against the edges.
     const amp = clamp(map(this.noiseAmpl, 300, 1200, 0.4, 1.0), 0.2, 1.0);
     // Band width, clamped so two bands + the min channel always fit on-screen.
-    const W = clamp(this.safeWidth, 40, (VW - MIN_CHANNEL) / 2 - 10);
+    const W = clamp(this.safeWidth * this.modeWidthMul, 40, (VW - MIN_CHANNEL) / 2 - 10);
     const leftWallMax = VW - 2 * W - MIN_CHANNEL; // keeps the right band on-screen
 
     for (let i = 0; i < N - 1; i++) {

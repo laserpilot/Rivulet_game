@@ -1,5 +1,5 @@
 // GameLogic — scoring, health, collision, bonus, score→level mapping.
-// Port of GameLogic.mm, Normal-mode constants only. Frame-rate independent:
+// Port of GameLogic.mm with all three difficulty modes. Frame-rate independent:
 // per-frame quantities are scaled by dt60 (= deltaMs / 16.667), time-gated
 // quantities by dtSec.
 
@@ -8,26 +8,52 @@ import { VW } from "./Environment.js";
 
 const FINGER_OFFSET = 55; // half player radius; check the outer edge of each ship
 const RISK_RANGE = 70;    // px from the wall within the safe band that counts as a near-miss
-const HS_KEY = "rivulet.normal.highscore";
+
+// Per-mode tuning, ported from GameLogic.mm resetGame() + updateLevel().
+export const MODE_ORDER = ["easy", "normal", "hard"];
+export const MODES = {
+  easy: {
+    label: "EASY", hitPenalty: 0.65, timeBtwnHits: 0.2, fingLiftTime: 3,
+    amountForBonus: 700, scoreIncrement: 100, bonusScoreAmount: 10000,
+    levelInc: 104000, key: "rivulet.easy.highscore",
+  },
+  normal: {
+    label: "NORMAL", hitPenalty: 2, timeBtwnHits: 0.1, fingLiftTime: 2,
+    amountForBonus: 300, scoreIncrement: 100, bonusScoreAmount: 10000,
+    levelInc: 52000, key: "rivulet.normal.highscore",
+  },
+  hard: {
+    label: "HARD", hitPenalty: 50, timeBtwnHits: 1.0, fingLiftTime: 2,
+    amountForBonus: 300, scoreIncrement: 150, bonusScoreAmount: 10000,
+    levelInc: 52000, key: "rivulet.hard.highscore",
+  },
+};
 
 export class GameLogic {
   constructor() {
-    this.highScore = Number(localStorage.getItem(HS_KEY) || 0);
+    this.mode = "normal";
+    this.highScores = {};
+    for (const k of MODE_ORDER) this.highScores[k] = Number(localStorage.getItem(MODES[k].key) || 0);
     this.reset();
   }
 
+  setMode(mode) { if (MODES[mode]) this.mode = mode; }
+  get highScore() { return this.highScores[this.mode]; }
+  get modeLabel() { return MODES[this.mode].label; }
+
   reset() {
-    // Normal-mode values (GameLogic.mm resetGame NORMALMODE).
+    const m = MODES[this.mode];
     this.runScore = 0;
     this.health = 100;
     this.maxHealth = 100;
     this.level = 0;
-    this.scoreIncrement = 100;   // points per 60fps-frame while safe
-    this.hitPenalty = 2;         // health lost per hit tick
-    this.timeBtwnHits = 0.1;     // seconds between hit ticks
-    this.fingLiftTime = 2.0;     // seconds of <2 fingers before penalty
-    this.amountForBonus = 300;   // frames-in-safe per bonus
-    this.bonusScoreAmount = 10000;
+    this.scoreIncrement = m.scoreIncrement;
+    this.hitPenalty = m.hitPenalty;
+    this.timeBtwnHits = m.timeBtwnHits;
+    this.fingLiftTime = m.fingLiftTime;
+    this.amountForBonus = m.amountForBonus;
+    this.bonusScoreAmount = m.bonusScoreAmount;
+    this.levelInc = m.levelInc;
 
     this.leftInSafe = false; this.rightInSafe = false;
     this.leftWallHit = true;  this.rightWallHit = true;
@@ -52,6 +78,17 @@ export class GameLogic {
 
   get bonusProgress() {
     return clamp(this.bonusCounter / this.amountForBonus, 0, 1);
+  }
+
+  // 0..1 progress toward the next level (for the HUD progress meter).
+  get levelProgress() {
+    const inc = this.levelInc;
+    if (this.level === 0) {
+      const end = Math.max(30000, inc - 24000);
+      return clamp(this.runScore / end, 0, 1);
+    }
+    const prev = this.level * inc - 24000;
+    return clamp((this.runScore - prev) / inc, 0, 1);
   }
 
   // Update collision flags from the environment geometry. leftPt/rightPt are
@@ -125,10 +162,10 @@ export class GameLogic {
     if (this.health <= 0) {
       this.health = 0;
       this.gameOver = true;
-      if (this.totalScore > this.highScore) {
-        this.highScore = this.totalScore;
+      if (this.totalScore > this.highScores[this.mode]) {
+        this.highScores[this.mode] = this.totalScore;
         this.isNewHighScore = true;
-        localStorage.setItem(HS_KEY, String(this.highScore));
+        localStorage.setItem(MODES[this.mode].key, String(this.totalScore));
       }
     }
   }
@@ -137,7 +174,7 @@ export class GameLogic {
     if (this.runScore < 30000) {
       this.level = 0;
     } else {
-      this.level = Math.floor((this.runScore + 24000) / 52000);
+      this.level = Math.floor((this.runScore + 24000) / this.levelInc);
     }
   }
 }

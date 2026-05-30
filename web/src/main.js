@@ -2,7 +2,7 @@
 // Port of ofApp.mm orchestration. State: START -> COUNTDOWN -> PLAYING -> GAMEOVER.
 
 import { Environment, VW, VH } from "./Environment.js";
-import { GameLogic } from "./GameLogic.js";
+import { GameLogic, MODES, MODE_ORDER } from "./GameLogic.js";
 import { Player } from "./Player.js";
 import { Input } from "./Input.js";
 import { ParticleSystem } from "./Particles.js";
@@ -21,6 +21,13 @@ new p5((p) => {
   let env, logic, player, input, particles, enemies, backdrop, scanlines, audio;
   // Mute toggle hit-area (virtual coords), shown on START / GAMEOVER.
   const muteBtn = { x: 28, y: VH - 78, w: 230, h: 52 };
+  // Difficulty selection (START screen).
+  let selectedMode = localStorage.getItem("rivulet.mode") || "normal";
+  const MODE_BTN = MODE_ORDER.map((m, i) => {
+    const w = 220, gap = 26, total = 3 * w + 2 * gap, x0 = VW / 2 - total / 2;
+    return { mode: m, x: x0 + i * (w + gap), y: Math.round(VH * 0.5), w, h: 104 };
+  });
+  let bonusFlashT = 0; // bonus-achieved UI flash (1 -> 0)
   let state = STATE.START;
   let countdownT = 0;
   // virtual->screen transform
@@ -48,6 +55,8 @@ new p5((p) => {
     input = new Input();
     input.attach(c.elt);
     computeTransform();
+    logic.setMode(selectedMode);
+    env.setMode(selectedMode);
     // Prime the noise arrays so the menu shows fully-formed rivers immediately.
     env.setLevel(0);
     for (let i = 0; i < 180; i++) env.update(1);
@@ -92,6 +101,7 @@ new p5((p) => {
     shake = Math.max(0, shake - 0.05 * dt60);
     flashV = Math.max(0, flashV - 0.05 * dt60);
     bannerT = Math.max(0, bannerT - dt60 / 60);
+    bonusFlashT = Math.max(0, bonusFlashT - 0.02 * dt60);
     particles.update(dt60);
     backdrop.update(dt60);
     // Music warbles while hitting (only meaningful in-game).
@@ -124,7 +134,7 @@ new p5((p) => {
       if (ehL && !prevEnemyL) triggerHit(leftPt);
       if (ehR && !prevEnemyR) triggerHit(rightPt);
       prevEnemyL = ehL; prevEnemyR = ehR;
-      if (logic.bonusBang) { triggerBonus(leftPt, rightPt); audio.bonus(); }
+      if (logic.bonusBang) { triggerBonus(leftPt, rightPt); audio.bonus(); bonusFlashT = 1; }
       if (logic.fingerLiftBang) audio.error();
       emberAccum += dt60;
       if (emberAccum > 2.5 && (logic.leftRisk > 0.6 || logic.rightRisk > 0.6)) {
@@ -205,34 +215,52 @@ new p5((p) => {
     p.noStroke();
 
     if (state === STATE.PLAYING || state === STATE.COUNTDOWN) {
-      // Score
-      p.fill(255);
-      p.textSize(44);
-      p.text(addCommas(logic.totalScore), VW / 2, 18);
-      // High score
-      p.fill(150);
-      p.textSize(20);
-      p.text("BEST  " + addCommas(logic.highScore), VW / 2, 70);
-
-      // Health bar (top-left)
-      const hw = 320, hh = 16, hx = 30, hy = 30;
-      p.fill(40);
-      p.rect(hx, hy, hw, hh, 8);
-      const frac = Math.max(0, logic.health / logic.maxHealth);
       const tint = env.getLevelColor();
-      p.fill(tint[0], tint[1], tint[2]);
-      p.rect(hx, hy, hw * frac, hh, 8);
+      const t = p.millis();
 
-      // Bonus meter (top-right)
-      const bw = 320, bx = VW - 30 - bw, by = 30;
-      p.fill(40);
-      p.rect(bx, by, bw, hh, 8);
-      p.fill(255, 230, 120);
-      p.rect(bx, by, bw * logic.bonusProgress, hh, 8);
-      p.fill(150);
-      p.textAlign(p.RIGHT, p.TOP);
-      p.textSize(16);
-      p.text("LVL " + logic.level + "   x" + logic.bonusAchievedTotal, VW - 30, 54);
+      // Score (center).
+      p.textAlign(p.CENTER, p.TOP);
+      p.fill(255);
+      p.textSize(48);
+      p.text(addCommas(logic.totalScore), VW / 2, 12);
+
+      // Level-progress meter (under the score) — shows how close the next level is.
+      const lpW = 400, lpH = 12, lpX = VW / 2 - lpW / 2, lpY = 70;
+      p.fill(35); p.rect(lpX, lpY, lpW, lpH, 6);
+      p.fill(tint[0], tint[1], tint[2]); p.rect(lpX, lpY, lpW * logic.levelProgress, lpH, 6);
+      p.fill(255, 200); p.textSize(15); p.textAlign(p.LEFT, p.CENTER);
+      p.text("LEVEL " + logic.level, lpX, lpY + lpH + 13);
+      p.fill(120); p.textAlign(p.RIGHT, p.CENTER);
+      p.text("LEVEL " + (logic.level + 1), lpX + lpW, lpY + lpH + 13);
+
+      // Health (top-left) — reddens when low.
+      const hw = 300, hh = 18, hx = 30, hy = 30;
+      const frac = Math.max(0, logic.health / logic.maxHealth);
+      const hc = frac < 0.3 ? [255, 70, 70] : tint;
+      p.textAlign(p.LEFT, p.BOTTOM); p.fill(150); p.textSize(15);
+      p.text("HEALTH", hx, hy - 5);
+      p.fill(35); p.rect(hx, hy, hw, hh, 9);
+      p.fill(hc[0], hc[1], hc[2]); p.rect(hx, hy, hw * frac, hh, 9);
+
+      // Bonus (top-right) — labelled, pulses near full, flashes on achieve.
+      const bw = 300, bh = 18, bx = VW - 30 - bw, by = 30;
+      const prog = logic.bonusProgress;
+      p.textAlign(p.RIGHT, p.BOTTOM); p.fill(255, 225, 140); p.textSize(15);
+      p.text("BONUS  x" + logic.bonusAchievedTotal, bx + bw, by - 5);
+      p.fill(35); p.rect(bx, by, bw, bh, 9);
+      const fc = bonusFlashT > 0 ? 255 * (0.5 + 0.5 * Math.sin(t * 0.05)) : 0;
+      p.fill(255, 225 + fc * 0.12, 140 + fc * 0.45); p.rect(bx, by, bw * prog, bh, 9);
+      if (prog > 0.8) { // glow as a bonus approaches
+        p.fill(255, 240, 170, 90 * (0.5 + 0.5 * Math.sin(t * 0.02)));
+        p.rect(bx, by, bw * prog, bh, 9);
+      }
+      // Bonus-achieved popup, rises and fades above the meter.
+      if (bonusFlashT > 0.001) {
+        p.textAlign(p.RIGHT, p.BOTTOM);
+        p.fill(255, 235, 150, 255 * bonusFlashT);
+        p.textSize(26);
+        p.text("+" + addCommas(logic.bonusScoreAmount), bx + bw, by - 26 - (1 - bonusFlashT) * 40);
+      }
     }
 
     if (state === STATE.COUNTDOWN) {
@@ -247,18 +275,17 @@ new p5((p) => {
       p.textAlign(p.CENTER, p.CENTER);
       p.fill(255);
       p.textSize(120);
-      p.text("RIVULET", VW / 2, VH / 2 - 50);
+      p.text("RIVULET", VW / 2, VH * 0.26);
       p.fill(180);
-      p.textSize(34);
-      p.text("two fingers — stay in the streams", VW / 2, VH / 2 + 50);
+      p.textSize(32);
+      p.text("two fingers — stay in the streams", VW / 2, VH * 0.38);
+
+      // Difficulty buttons.
+      for (const b of MODE_BTN) drawModeButton(b);
+
       p.fill(120 + 120 * (0.5 + 0.5 * Math.sin(p.millis() / 350)));
       p.textSize(30);
-      p.text("tap to start", VW / 2, VH / 2 + 120);
-      if (logic.highScore > 0) {
-        p.fill(140);
-        p.textSize(22);
-        p.text("BEST  " + addCommas(logic.highScore), VW / 2, VH / 2 + 175);
-      }
+      p.text("tap anywhere to start", VW / 2, VH * 0.84);
     }
 
     if (state === STATE.GAMEOVER) {
@@ -310,6 +337,29 @@ new p5((p) => {
     p.textAlign(p.LEFT, p.CENTER);
     p.textSize(26);
     p.text(on ? "SOUND ON" : "SOUND OFF", muteBtn.x + 64, cy + 1);
+    p.pop();
+  }
+
+  function drawModeButton(b) {
+    const sel = b.mode === selectedMode;
+    const tint = env.getLevelColor();
+    const best = logic.highScores[b.mode] || 0;
+    p.push();
+    p.noStroke();
+    p.fill(sel ? p.color(tint[0], tint[1], tint[2], 45) : p.color(255, 12));
+    p.rect(b.x, b.y, b.w, b.h, 14);
+    p.noFill();
+    if (sel) { p.stroke(tint[0], tint[1], tint[2]); p.strokeWeight(3); }
+    else { p.stroke(255, 55); p.strokeWeight(1.5); }
+    p.rect(b.x, b.y, b.w, b.h, 14);
+    p.noStroke();
+    p.textAlign(p.CENTER, p.CENTER);
+    p.fill(sel ? 255 : 190);
+    p.textSize(36);
+    p.text(MODES[b.mode].label, b.x + b.w / 2, b.y + 38);
+    p.fill(sel ? 220 : 120);
+    p.textSize(18);
+    p.text(best > 0 ? "BEST  " + addCommas(best) : "—", b.x + b.w / 2, b.y + b.h - 28);
     p.pop();
   }
 
@@ -402,20 +452,35 @@ new p5((p) => {
     // Resume/init audio on the user gesture (idempotent).
     audio.init();
 
-    // Mute toggle (only shown on START / GAMEOVER) takes the tap.
-    if (state === STATE.START || state === STATE.GAMEOVER) {
-      const vx = (p.mouseX - tx) / scale, vy = (p.mouseY - ty) / scale;
-      if (vx >= muteBtn.x && vx <= muteBtn.x + muteBtn.w && vy >= muteBtn.y && vy <= muteBtn.y + muteBtn.h) {
-        audio.toggleMute();
-        return;
+    const vx = (p.mouseX - tx) / scale, vy = (p.mouseY - ty) / scale;
+    const inRect = (r) => vx >= r.x && vx <= r.x + r.w && vy >= r.y && vy <= r.y + r.h;
+
+    // Mute toggle (shown on START / GAMEOVER) takes the tap.
+    if ((state === STATE.START || state === STATE.GAMEOVER) && inRect(muteBtn)) {
+      audio.toggleMute();
+      return;
+    }
+
+    // Difficulty selection on START takes the tap (doesn't start the game).
+    if (state === STATE.START) {
+      for (const b of MODE_BTN) {
+        if (inRect(b)) {
+          selectedMode = b.mode;
+          localStorage.setItem("rivulet.mode", b.mode);
+          logic.setMode(b.mode);
+          env.setMode(b.mode);
+          return;
+        }
       }
     }
 
     if (state === STATE.START) {
+      logic.setMode(selectedMode);
+      env.setMode(selectedMode);
       logic.reset();
       enemies.reset();
       prevEnemyL = prevEnemyR = false;
-      lastLevel = 0; flashV = 0; bannerT = 0;
+      lastLevel = 0; flashV = 0; bannerT = 0; bonusFlashT = 0;
       countdownT = 0;
       env.prevLevel = -1;
       env.setLevel(0);

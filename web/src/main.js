@@ -5,6 +5,7 @@ import { Environment, VW, VH } from "./Environment.js";
 import { GameLogic } from "./GameLogic.js";
 import { Player } from "./Player.js";
 import { Input } from "./Input.js";
+import { ParticleSystem } from "./Particles.js";
 import { addCommas } from "./util.js";
 
 const LEAD_OFFSET = 80;     // ships sit above the thumbs (ofApp triDisplace)
@@ -14,11 +15,15 @@ const HIDDEN = { x: VW / 2, y: -500 };
 const STATE = { START: "START", COUNTDOWN: "COUNTDOWN", PLAYING: "PLAYING", GAMEOVER: "GAMEOVER" };
 
 new p5((p) => {
-  let env, logic, player, input;
+  let env, logic, player, input, particles;
   let state = STATE.START;
   let countdownT = 0;
   // virtual->screen transform
   let scale = 1, tx = 0, ty = 0;
+  // juice
+  let shake = 0;                 // 0..1 screen-shake intensity
+  let prevLeftHit = false, prevRightHit = false;
+  let emberAccum = 0;            // throttles near-miss embers
 
   p.setup = () => {
     const c = p.createCanvas(p.windowWidth, p.windowHeight);
@@ -27,6 +32,7 @@ new p5((p) => {
     env = new Environment(p);
     logic = new GameLogic();
     player = new Player(p);
+    particles = new ParticleSystem(p);
     input = new Input();
     input.attach(c.elt);
     computeTransform();
@@ -70,28 +76,48 @@ new p5((p) => {
     // Environment animates in every state for ambiance.
     if (state === STATE.PLAYING) env.setLevel(logic.level);
     env.update(dt60);
+    const tint = env.getLevelColor();
+    shake = Math.max(0, shake - 0.05 * dt60);
+    particles.update(dt60);
 
     if (state === STATE.PLAYING) {
       logic.checkCollisions(env, leftPt, rightPt);
       logic.update(dt60, f.count);
-      if (logic.gameOver) state = STATE.GAMEOVER;
+
+      // --- juice events ---
+      if (logic.leftWallHit && !prevLeftHit) triggerHit(leftPt);
+      if (logic.rightWallHit && !prevRightHit) triggerHit(rightPt);
+      if (logic.bonusBang) triggerBonus(leftPt, rightPt);
+      emberAccum += dt60;
+      if (emberAccum > 2.5 && (logic.leftRisk > 0.6 || logic.rightRisk > 0.6)) {
+        emberAccum = 0;
+        if (logic.leftRisk > 0.6) emitEmber(leftPt, logic.leftRisk);
+        if (logic.rightRisk > 0.6) emitEmber(rightPt, logic.rightRisk);
+      }
+
+      if (logic.gameOver) { triggerGameOver(leftPt, rightPt); state = STATE.GAMEOVER; }
     } else if (state === STATE.COUNTDOWN) {
       countdownT += dt60 / 60;
       // Track fingers during countdown but no scoring/damage.
       logic.checkCollisions(env, leftPt, rightPt);
       if (countdownT >= COUNTDOWN_SEC) state = STATE.PLAYING;
     }
+    prevLeftHit = logic.leftWallHit; prevRightHit = logic.rightWallHit;
 
     // --- render world ---
     p.push();
     p.translate(tx, ty);
     p.scale(scale);
+    // Screen shake (in virtual space) — spikes on wall hits, decays.
+    if (shake > 0.001) {
+      const m = shake * shake * 26;
+      p.translate((Math.random() * 2 - 1) * m, (Math.random() * 2 - 1) * m);
+    }
     // Clip-ish: fill virtual bg
     p.noStroke();
     p.fill(0);
     p.rect(0, 0, VW, VH);
 
-    const tint = env.getLevelColor();
     // Only show safe/hit feedback while in-game; the menu shows calm rivers.
     const inGame = state === STATE.PLAYING || state === STATE.COUNTDOWN;
     env.draw(
@@ -100,8 +126,12 @@ new p5((p) => {
     );
 
     if (inGame) {
-      player.draw(leftPt, rightPt, tint, logic.leftWallHit, logic.rightWallHit);
+      player.draw(
+        leftPt, rightPt, tint, logic.leftWallHit, logic.rightWallHit,
+        inGame ? logic.leftRisk : 0, inGame ? logic.rightRisk : 0
+      );
     }
+    particles.draw();
 
     drawHUD();
     p.pop();
@@ -211,6 +241,29 @@ new p5((p) => {
     p.textSize(Math.min(p.width, p.height) * 0.06);
     p.text("↻  rotate to landscape", p.width / 2, p.height / 2);
     p.pop();
+  }
+
+  // ----------------------------------------------------------------- juice fx
+  function triggerHit(pt) {
+    shake = Math.min(1.2, shake + 0.8);
+    particles.burst(pt.x, pt.y, { count: 24, color: [255, 70, 50], speed: 10, size: 8, life: 30, drag: 0.9 });
+  }
+  function triggerBonus(leftPt, rightPt) {
+    shake = Math.min(1.2, shake + 0.25);
+    for (const pt of [leftPt, rightPt]) {
+      particles.burst(pt.x, pt.y, { count: 28, color: [255, 210, 90], speed: 8, size: 7, life: 52, drag: 0.93 });
+    }
+  }
+  function triggerGameOver(leftPt, rightPt) {
+    shake = 1.2;
+    // Fall back to mid-screen if a ship is hidden (e.g. finger-lift death).
+    const pts = [leftPt, rightPt].map((pt) => (pt && pt.y > -100 ? pt : { x: VW / 2, y: VH / 2 }));
+    for (const pt of pts) {
+      particles.burst(pt.x, pt.y, { count: 40, color: [255, 80, 60], speed: 14, size: 9, life: 48, drag: 0.92 });
+    }
+  }
+  function emitEmber(pt, risk) {
+    particles.burst(pt.x, pt.y, { count: 2, color: [255, 200 - 120 * risk, 60], speed: 3, size: 4, life: 22, drag: 0.9 });
   }
 
   // ------------------------------------------------------------- tap handling

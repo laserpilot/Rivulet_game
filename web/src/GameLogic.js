@@ -7,6 +7,7 @@ import { pointInPolygon, clamp } from "./util.js";
 import { VW } from "./Environment.js";
 
 const FINGER_OFFSET = 55; // half player radius; check the outer edge of each ship
+const RISK_RANGE = 70;    // px from the wall within the safe band that counts as a near-miss
 const HS_KEY = "rivulet.normal.highscore";
 
 export class GameLogic {
@@ -30,6 +31,7 @@ export class GameLogic {
 
     this.leftInSafe = false; this.rightInSafe = false;
     this.leftWallHit = true;  this.rightWallHit = true;
+    this.leftRisk = 0; this.rightRisk = 0; // 0..1 near-miss proximity to the wall
     this.bonusCounter = 0;
     this.bonusAchievedTotal = 0;
 
@@ -60,11 +62,13 @@ export class GameLogic {
       const x = leftPt.x - FINGER_OFFSET, y = leftPt.y;
       this.leftInSafe = pointInPolygon(x, y, lSafe) && !pointInPolygon(x, y, lWall);
       this.leftWallHit = pointInPolygon(x, y, lWall) || x < 0;
+      this.leftRisk = this.leftInSafe ? clamp(1 - (x - env.wallXAt("left", y)) / RISK_RANGE, 0, 1) : 0;
     }
     if (rSafe.length > 10 && rWall.length > 10) {
       const x = rightPt.x + FINGER_OFFSET, y = rightPt.y;
       this.rightInSafe = pointInPolygon(x, y, rSafe) && !pointInPolygon(x, y, rWall);
       this.rightWallHit = pointInPolygon(x, y, rWall) || x > VW;
+      this.rightRisk = this.rightInSafe ? clamp(1 - (env.wallXAt("right", y) - x) / RISK_RANGE, 0, 1) : 0;
     }
   }
 

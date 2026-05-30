@@ -174,6 +174,21 @@ export class Environment {
     return [{ x: edgeX, y: 0 }, ...pts, { x: edgeX, y: bottom }];
   }
 
+  // Wall x at a given y (linear interp; rows are ordered by increasing y).
+  // Used for near-miss proximity. side: 'left' | 'right'.
+  wallXAt(side, y) {
+    const pts = side === "left" ? this.wallL : this.wallR;
+    if (pts.length < 2) return side === "left" ? 0 : VW;
+    for (let i = 1; i < pts.length; i++) {
+      if (pts[i].y >= y) {
+        const a = pts[i - 1], b = pts[i];
+        const t = (y - a.y) / ((b.y - a.y) || 1);
+        return a.x + (b.x - a.x) * t;
+      }
+    }
+    return pts[pts.length - 1].x;
+  }
+
   getLevelColor() { return hsv(this.hue, 0.7, 1.0); }
 
   // ---------------------------------------------------------------- rendering

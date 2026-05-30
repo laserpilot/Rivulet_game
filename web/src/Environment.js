@@ -275,14 +275,18 @@ export class Environment {
       p.endShape();
     }
 
-    // 2) Flowing current — bright streaks running down the band whose
-    //    brightness travels along the river (additive crests scroll downward).
-    const STEP = 4;
+    // 2) Flowing current — bright streaks running down the band. Step in
+    //    SCREEN space (constant ~12px) so the streaks keep wall-like smoothness
+    //    at any scroll speed; at high speedAdv this collapses to every slot.
+    //    Brightness wave is anchored to screen-y so the flow reads the same at
+    //    every level (a slot-indexed wave would alias when slots stretch).
+    const STEP = Math.max(1, Math.round(9 / this.speedAdv));
     const cc = 0.5 + 0.5 * safeC;
     p.noFill();
+    p.strokeWeight(3);
     for (const f of [0.25, 0.45, 0.65, 0.85]) {
       for (let i = 0; i + STEP < n; i += STEP) {
-        const crest = 0.5 + 0.5 * Math.sin(i * 0.06 - 6 * t + f * 4);
+        const crest = 0.5 + 0.5 * Math.sin(wall[i].y * 0.035 - 5 * t + f * 4);
         const c2 = crest * crest;
         const bright = (0.4 + 0.6 * c2) * cc;
         // White-hot core on the brightest crests, level-tinted otherwise.
@@ -292,7 +296,6 @@ export class Environment {
           lc[1] * bright + (255 - lc[1]) * w,
           lc[2] * bright + (255 - lc[2]) * w, 220
         );
-        p.strokeWeight(3);
         p.line(lerpX(i, f), wall[i].y, lerpX(i + STEP, f), wall[i + STEP].y);
       }
     }

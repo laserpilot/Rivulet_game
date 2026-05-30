@@ -3,7 +3,7 @@
 // "safe band". Shape comes from a scrolling Perlin-noise array; levels escalate
 // noise/speed/width/offsets and cycle the neon hue.
 
-import { signedNoise, Tween, clamp } from "./util.js";
+import { signedNoise, Tween, clamp, map } from "./util.js";
 import { levelTarget } from "./levels.js";
 
 export const VW = 1136; // virtual width  (landscape)
@@ -11,6 +11,8 @@ export const VH = 640;  // virtual height
 const N = 500;          // noise samples per side (nLeftNoise / nRightNoise)
 const NOISE_STEP = 0.4; // fixed value-scale (the original's noiseStep member)
 const NUM_WALLS = 9;    // layered offset copies for the depth/parallax look
+const MIN_CHANNEL = 150; // guaranteed gap between the two rivers (center play area)
+const STRIPES = 6;      // sub-ribbons per safe band (flowing-current look)
 
 // HSV(0-360, 0-1, 0-1) -> [r,g,b] 0-255. Avoids fighting p5's global colorMode.
 function hsv(h, s, v) {
@@ -127,15 +129,36 @@ export class Environment {
     this.wallL.length = 0; this.innerL.length = 0;
     this.wallR.length = 0; this.innerR.length = 0;
     const sa = Math.max(0.5, this.speedAdv);
+
+    // Sweep amplitude grows with the level's noiseAmpl: gentle/centered early,
+    // full-canvas sweep later. With amp <= 1 the position fraction stays within
+    // [0,1] without clamping, so walls never flatten against the edges.
+    const amp = clamp(map(this.noiseAmpl, 300, 1200, 0.4, 1.0), 0.2, 1.0);
+    // Band width, clamped so two bands + the min channel always fit on-screen.
+    const W = clamp(this.safeWidth, 40, (VW - MIN_CHANNEL) / 2 - 10);
+    const leftWallMax = VW - 2 * W - MIN_CHANNEL; // keeps the right band on-screen
+
     for (let i = 0; i < N - 1; i++) {
       const py = Math.abs(((i / N) * (VH + 20)) * sa);
       if (py > VH + 10) break;
-      const pxL = this.leftOffset - this.noiseAmpl * this.leftNoise[i];
-      const pxR = this.rightOffset - this.noiseAmpl * this.rightNoise[i];
-      this.wallL.push({ x: pxL, y: py });
-      this.innerL.push({ x: pxL + this.safeWidth, y: py });
-      this.wallR.push({ x: pxR, y: py });
-      this.innerR.push({ x: pxR - this.safeWidth, y: py });
+
+      // Normalized noise [-1,1] -> centered position fraction in [0,1].
+      const tL = 0.5 + 0.5 * (this.leftNoise[i] / NOISE_STEP) * amp;
+      const tR = 0.5 + 0.5 * (this.rightNoise[i] / NOISE_STEP) * amp;
+
+      // Left river occupies [wallLx, wallLx + W], wallLx in [0, leftWallMax].
+      const wallLx = tL * leftWallMax;
+      const innerLx = wallLx + W;
+      // Right river is derived from the left so the center channel is always
+      // >= MIN_CHANNEL and the right wall never passes the screen edge.
+      const roomForRight = VW - W - (innerLx + MIN_CHANNEL); // >= 0 by construction
+      const innerRx = innerLx + MIN_CHANNEL + tR * roomForRight;
+      const wallRx = innerRx + W;
+
+      this.wallL.push({ x: wallLx, y: py });
+      this.innerL.push({ x: innerLx, y: py });
+      this.wallR.push({ x: wallRx, y: py });
+      this.innerR.push({ x: innerRx, y: py });
     }
   }
 
@@ -192,23 +215,61 @@ export class Environment {
 
   _drawSide(wall, inner, safeC, hitC, lc, t, isLeft) {
     const p = this.p;
-    if (wall.length < 2) return;
+    const n = wall.length;
+    if (n < 2) return;
+    const lerpX = (i, f) => wall[i].x + (inner[i].x - wall[i].x) * f;
 
-    // 1) Safe-band fill — a triangle strip between wall and inner edge with a
-    //    shimmer. Brighter + level-tinted when the player is in the safe zone.
-    const shimmer = 0.55 + 0.45 * Math.sin(3.5 * t);
-    const baseV = 0.18 + 0.22 * shimmer;          // dim idle glow
-    const v = baseV + safeC * 0.6;                // brighten when safe
-    p.noStroke();
-    p.fill(lc[0] * v, lc[1] * v, lc[2] * v, 200);
-    p.beginShape(p.TRIANGLE_STRIP);
-    for (let i = 0; i < wall.length; i++) {
-      p.vertex(wall[i].x, wall[i].y);
-      p.vertex(inner[i].x, inner[i].y);
+    // 1) Flowing colorful ribbon — STRIPES sub-bands across the width. Each is a
+    //    triangle strip with its own shimmer phase (reads as diagonal flow) and a
+    //    slight hue offset (colorful cross-section). Brightness ramps toward the
+    //    channel-facing inner edge, so the ribbon glows along the play edge.
+    //    Reddens on hit.
+    for (let k = 0; k < STRIPES; k++) {
+      const f0 = k / STRIPES, f1 = (k + 1) / STRIPES;
+      const fc = (k + 0.5) / STRIPES;                       // 0 at wall, 1 at inner
+      const shimmer = 0.5 + 0.5 * Math.sin(k * 0.6 - 4.5 * t);
+      const edgeGlow = 0.5 + 0.5 * fc;                      // brighter toward channel
+      const hueK = this.hue + (k - STRIPES / 2) * 9;
+      const sat = 0.95 - 0.5 * safeC * shimmer;             // hot crests desaturate
+      const idle = 0.14 + 0.12 * shimmer;
+      const lit = 0.7 + 0.5 * shimmer;
+      const val = clamp((idle + safeC * lit) * edgeGlow, 0, 1);
+      let col = hsv(hueK, sat, val);
+      if (hitC > 0.01) col = col.map((c, idx) => c + (([255, 40, 40][idx]) - c) * (hitC * 0.7));
+      p.noStroke();
+      p.fill(col[0], col[1], col[2], 235);
+      p.beginShape(p.TRIANGLE_STRIP);
+      for (let i = 0; i < n; i++) {
+        const y = wall[i].y;
+        p.vertex(lerpX(i, f0), y);
+        p.vertex(lerpX(i, f1), y);
+      }
+      p.endShape();
     }
-    p.endShape();
 
-    // 2) Layered wall lines — offset copies fading outward for depth.
+    // 2) Flowing current — bright streaks running down the band whose
+    //    brightness travels along the river (additive crests scroll downward).
+    const STEP = 4;
+    const cc = 0.5 + 0.5 * safeC;
+    p.noFill();
+    for (const f of [0.25, 0.45, 0.65, 0.85]) {
+      for (let i = 0; i + STEP < n; i += STEP) {
+        const crest = 0.5 + 0.5 * Math.sin(i * 0.06 - 6 * t + f * 4);
+        const c2 = crest * crest;
+        const bright = (0.4 + 0.6 * c2) * cc;
+        // White-hot core on the brightest crests, level-tinted otherwise.
+        const w = Math.max(0, c2 - 0.6) * 1.6 * safeC;
+        p.stroke(
+          lc[0] * bright + (255 - lc[0]) * w,
+          lc[1] * bright + (255 - lc[1]) * w,
+          lc[2] * bright + (255 - lc[2]) * w, 220
+        );
+        p.strokeWeight(3);
+        p.line(lerpX(i, f), wall[i].y, lerpX(i + STEP, f), wall[i + STEP].y);
+      }
+    }
+
+    // 3) Layered wall lines — offset copies fading outward for depth.
     for (let k = 0; k < NUM_WALLS; k++) {
       const off = (isLeft ? -1 : 1) * (k * (k / NUM_WALLS) * 50 + k * 10);
       const fade = 1 - k / NUM_WALLS;
@@ -225,11 +286,20 @@ export class Environment {
       p.endShape();
     }
 
-    // 3) Inner safe edge — bright crisp line, pops when safe.
-    const eb = safeC > 0.5 ? 255 : 150;
-    p.stroke(eb, eb, eb);
-    p.strokeWeight(safeC > 0.5 ? 5 : 3);
+    // 4) Inner safe edge — the channel-facing edge the player hugs. A soft
+    //    level-tinted halo under a bright crisp core (cheap bloom), brighter
+    //    when safe.
     p.noFill();
+    const halo = 0.5 + 0.5 * safeC;
+    p.stroke(lc[0], lc[1], lc[2], 90 * halo);
+    p.strokeWeight((safeC > 0.5 ? 14 : 8));
+    p.beginShape();
+    for (let i = 0; i < inner.length; i++) p.vertex(inner[i].x, inner[i].y);
+    p.endShape();
+
+    const eb = safeC > 0.5 ? 255 : 160;
+    p.stroke(eb, eb, eb);
+    p.strokeWeight(safeC > 0.5 ? 4 : 2.5);
     p.beginShape();
     for (let i = 0; i < inner.length; i++) p.vertex(inner[i].x, inner[i].y);
     p.endShape();

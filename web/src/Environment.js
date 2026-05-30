@@ -174,11 +174,9 @@ export class Environment {
     return [{ x: edgeX, y: 0 }, ...pts, { x: edgeX, y: bottom }];
   }
 
-  // Wall x at a given y (linear interp; rows are ordered by increasing y).
-  // Used for near-miss proximity. side: 'left' | 'right'.
-  wallXAt(side, y) {
-    const pts = side === "left" ? this.wallL : this.wallR;
-    if (pts.length < 2) return side === "left" ? 0 : VW;
+  // Interpolate an ordered (by y) point list's x at a given y.
+  _interpX(pts, y, fallback) {
+    if (pts.length < 2) return fallback;
     for (let i = 1; i < pts.length; i++) {
       if (pts[i].y >= y) {
         const a = pts[i - 1], b = pts[i];
@@ -187,6 +185,21 @@ export class Environment {
       }
     }
     return pts[pts.length - 1].x;
+  }
+
+  // Wall x at a given y. Used for near-miss proximity. side: 'left' | 'right'.
+  wallXAt(side, y) {
+    const pts = side === "left" ? this.wallL : this.wallR;
+    return this._interpX(pts, y, side === "left" ? 0 : VW);
+  }
+
+  // Wall + inner-edge x at a given y, for placing things inside a lane.
+  bandAt(side, y) {
+    const isL = side === "left";
+    return {
+      wallX: this._interpX(isL ? this.wallL : this.wallR, y, isL ? 0 : VW),
+      innerX: this._interpX(isL ? this.innerL : this.innerR, y, isL ? this.safeWidth : VW - this.safeWidth),
+    };
   }
 
   getLevelColor() { return hsv(this.hue, 0.7, 1.0); }

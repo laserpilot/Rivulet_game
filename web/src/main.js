@@ -6,6 +6,7 @@ import { GameLogic } from "./GameLogic.js";
 import { Player } from "./Player.js";
 import { Input } from "./Input.js";
 import { ParticleSystem } from "./Particles.js";
+import { EnemyField } from "./Enemies.js";
 import { addCommas } from "./util.js";
 
 const LEAD_OFFSET = 80;     // ships sit above the thumbs (ofApp triDisplace)
@@ -15,7 +16,7 @@ const HIDDEN = { x: VW / 2, y: -500 };
 const STATE = { START: "START", COUNTDOWN: "COUNTDOWN", PLAYING: "PLAYING", GAMEOVER: "GAMEOVER" };
 
 new p5((p) => {
-  let env, logic, player, input, particles;
+  let env, logic, player, input, particles, enemies;
   let state = STATE.START;
   let countdownT = 0;
   // virtual->screen transform
@@ -23,6 +24,7 @@ new p5((p) => {
   // juice
   let shake = 0;                 // 0..1 screen-shake intensity
   let prevLeftHit = false, prevRightHit = false;
+  let prevEnemyL = false, prevEnemyR = false;
   let emberAccum = 0;            // throttles near-miss embers
 
   p.setup = () => {
@@ -33,6 +35,7 @@ new p5((p) => {
     logic = new GameLogic();
     player = new Player(p);
     particles = new ParticleSystem(p);
+    enemies = new EnemyField(p);
     input = new Input();
     input.attach(c.elt);
     computeTransform();
@@ -82,11 +85,22 @@ new p5((p) => {
 
     if (state === STATE.PLAYING) {
       logic.checkCollisions(env, leftPt, rightPt);
+
+      // Enemies: move, then test each ship against its lane's enemies.
+      enemies.setLevel(logic.level);
+      enemies.update(dt60, env);
+      const ehL = enemies.collide(leftPt, "left");
+      const ehR = enemies.collide(rightPt, "right");
+      logic.enemyHit = ehL || ehR;
+
       logic.update(dt60, f.count);
 
       // --- juice events ---
       if (logic.leftWallHit && !prevLeftHit) triggerHit(leftPt);
       if (logic.rightWallHit && !prevRightHit) triggerHit(rightPt);
+      if (ehL && !prevEnemyL) triggerHit(leftPt);
+      if (ehR && !prevEnemyR) triggerHit(rightPt);
+      prevEnemyL = ehL; prevEnemyR = ehR;
       if (logic.bonusBang) triggerBonus(leftPt, rightPt);
       emberAccum += dt60;
       if (emberAccum > 2.5 && (logic.leftRisk > 0.6 || logic.rightRisk > 0.6)) {
@@ -124,6 +138,8 @@ new p5((p) => {
       inGame && logic.leftInSafe, inGame && logic.rightInSafe,
       inGame && logic.leftWallHit, inGame && logic.rightWallHit
     );
+
+    if (state === STATE.PLAYING) enemies.draw();
 
     if (inGame) {
       player.draw(
@@ -276,6 +292,8 @@ new p5((p) => {
 
     if (state === STATE.START) {
       logic.reset();
+      enemies.reset();
+      prevEnemyL = prevEnemyR = false;
       countdownT = 0;
       env.prevLevel = -1;
       env.setLevel(0);

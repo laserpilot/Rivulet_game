@@ -32,6 +32,7 @@ export class GameLogic {
     this.leftInSafe = false; this.rightInSafe = false;
     this.leftWallHit = true;  this.rightWallHit = true;
     this.leftRisk = 0; this.rightRisk = 0; // 0..1 near-miss proximity to the wall
+    this.enemyHit = false;                  // set by main from EnemyField each frame
     this.bonusCounter = 0;
     this.bonusAchievedTotal = 0;
 
@@ -80,7 +81,7 @@ export class GameLogic {
     const dtSec = dt60 / 60;
 
     const bothSafe = this.leftInSafe && this.rightInSafe;
-    const anyHit = this.leftWallHit || this.rightWallHit;
+    const anyHit = this.leftWallHit || this.rightWallHit || this.enemyHit;
 
     // Scoring + bonus meter while safely in both lanes.
     if (bothSafe && !anyHit) {

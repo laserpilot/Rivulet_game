@@ -28,7 +28,22 @@ new p5((p) => {
     return { mode: m, x: x0 + i * (w + gap), y: Math.round(VH * 0.5), w, h: 104 };
   });
   let bonusFlashT = 0; // bonus-achieved UI flash (1 -> 0)
+  let fontDisplay, fontSolid, fontLight; // Lovelo Line Bold / Black / Line Light
   let state = STATE.START;
+
+  p.preload = () => {
+    fontDisplay = p.loadFont("assets/fonts/lovelo-line-bold.otf");
+    fontSolid = p.loadFont("assets/fonts/lovelo-black.otf");
+    fontLight = p.loadFont("assets/fonts/lovelo-line-light.otf");
+  };
+
+  // Apply a loaded font + size, with optional letter-spacing (Canvas2D tracking).
+  function setFont(font, size, tracking = 0) {
+    if (font) p.textFont(font);
+    p.textSize(size);
+    p.drawingContext.letterSpacing = tracking + "px";
+  }
+  function resetTracking() { p.drawingContext.letterSpacing = "0px"; }
   let countdownT = 0;
   // virtual->screen transform
   let scale = 1, tx = 0, ty = 0;
@@ -213,6 +228,7 @@ new p5((p) => {
     p.push();
     p.textAlign(p.CENTER, p.TOP);
     p.noStroke();
+    if (fontSolid) p.textFont(fontSolid); // Lovelo Black base for HUD/labels
 
     if (state === STATE.PLAYING || state === STATE.COUNTDOWN) {
       const tint = env.getLevelColor();
@@ -221,17 +237,19 @@ new p5((p) => {
       // Score (center).
       p.textAlign(p.CENTER, p.TOP);
       p.fill(255);
-      p.textSize(48);
+      setFont(fontSolid, 50, 3);
       p.text(addCommas(logic.totalScore), VW / 2, 12);
+      resetTracking();
 
       // Level-progress meter (under the score) — shows how close the next level is.
       const lpW = 400, lpH = 12, lpX = VW / 2 - lpW / 2, lpY = 70;
       p.fill(35); p.rect(lpX, lpY, lpW, lpH, 6);
       p.fill(tint[0], tint[1], tint[2]); p.rect(lpX, lpY, lpW * logic.levelProgress, lpH, 6);
-      p.fill(255, 200); p.textSize(15); p.textAlign(p.LEFT, p.CENTER);
+      setFont(fontSolid, 15, 1); p.fill(255, 200); p.textAlign(p.LEFT, p.CENTER);
       p.text("LEVEL " + logic.level, lpX, lpY + lpH + 13);
       p.fill(120); p.textAlign(p.RIGHT, p.CENTER);
       p.text("LEVEL " + (logic.level + 1), lpX + lpW, lpY + lpH + 13);
+      resetTracking();
 
       // Health (top-left) — reddens when low.
       const hw = 300, hh = 18, hx = 30, hy = 30;
@@ -267,50 +285,63 @@ new p5((p) => {
       const n = Math.ceil(COUNTDOWN_SEC - countdownT);
       p.fill(255);
       p.textAlign(p.CENTER, p.CENTER);
-      p.textSize(180);
+      setFont(fontDisplay, 200);
       p.text(n > 0 ? n : "GO", VW / 2, VH / 2);
+      resetTracking();
     }
 
     if (state === STATE.START) {
       p.textAlign(p.CENTER, p.CENTER);
+      const tint = env.getLevelColor();
+      // Title — Lovelo Line Bold, tracked, with a soft level-hue echo behind.
+      setFont(fontDisplay, 132, 14);
+      p.fill(tint[0], tint[1], tint[2], 90);
+      p.text("RIVULET", VW / 2 + 3, VH * 0.25 + 3);
       p.fill(255);
-      p.textSize(120);
-      p.text("RIVULET", VW / 2, VH * 0.26);
-      p.fill(180);
-      p.textSize(32);
-      p.text("two fingers — stay in the streams", VW / 2, VH * 0.38);
+      p.text("RIVULET", VW / 2, VH * 0.25);
+      resetTracking();
+      setFont(fontLight, 28, 6);
+      p.fill(170);
+      p.text("TWO FINGERS · STAY IN THE STREAMS", VW / 2, VH * 0.385);
+      resetTracking();
 
       // Difficulty buttons.
       for (const b of MODE_BTN) drawModeButton(b);
 
+      setFont(fontSolid, 26, 4);
       p.fill(120 + 120 * (0.5 + 0.5 * Math.sin(p.millis() / 350)));
-      p.textSize(30);
-      p.text("tap anywhere to start", VW / 2, VH * 0.84);
+      p.text("TAP ANYWHERE TO START", VW / 2, VH * 0.84);
+      resetTracking();
     }
 
     if (state === STATE.GAMEOVER) {
       p.textAlign(p.CENTER, p.CENTER);
+      setFont(fontDisplay, 96, 8);
       p.fill(255, 80, 80);
-      p.textSize(90);
-      p.text("WIPED OUT", VW / 2, VH / 2 - 80);
+      p.text("WIPED OUT", VW / 2, VH * 0.27);
+      resetTracking();
+      setFont(fontSolid, 64, 4);
       p.fill(255);
-      p.textSize(56);
-      p.text(addCommas(logic.totalScore), VW / 2, VH / 2 + 5);
+      p.text(addCommas(logic.totalScore), VW / 2, VH * 0.47);
+      resetTracking();
       if (logic.isNewHighScore) {
+        setFont(fontSolid, 30, 6);
         p.fill(255, 230, 120);
-        p.textSize(30);
-        p.text("NEW BEST!", VW / 2, VH / 2 + 60);
+        p.text("NEW BEST!", VW / 2, VH * 0.58);
       } else {
+        setFont(fontSolid, 24, 3);
         p.fill(150);
-        p.textSize(24);
-        p.text("BEST  " + addCommas(logic.highScore), VW / 2, VH / 2 + 60);
+        p.text(logic.modeLabel + " BEST  " + addCommas(logic.highScore), VW / 2, VH * 0.58);
       }
+      resetTracking();
+      setFont(fontSolid, 26, 4);
       p.fill(120 + 120 * (0.5 + 0.5 * Math.sin(p.millis() / 350)));
-      p.textSize(28);
-      p.text("tap to retry", VW / 2, VH / 2 + 130);
+      p.text("TAP TO RETRY", VW / 2, VH * 0.70);
+      resetTracking();
     }
 
     if (state === STATE.START || state === STATE.GAMEOVER) drawMuteButton();
+    resetTracking();
     p.pop();
   }
 
@@ -335,8 +366,9 @@ new p5((p) => {
     p.noStroke();
     p.fill(on ? 210 : 130);
     p.textAlign(p.LEFT, p.CENTER);
-    p.textSize(26);
+    setFont(fontSolid, 22, 2);
     p.text(on ? "SOUND ON" : "SOUND OFF", muteBtn.x + 64, cy + 1);
+    resetTracking();
     p.pop();
   }
 
@@ -355,11 +387,13 @@ new p5((p) => {
     p.noStroke();
     p.textAlign(p.CENTER, p.CENTER);
     p.fill(sel ? 255 : 190);
-    p.textSize(36);
-    p.text(MODES[b.mode].label, b.x + b.w / 2, b.y + 38);
+    setFont(fontDisplay, 34, 4);
+    p.text(MODES[b.mode].label, b.x + b.w / 2, b.y + 40);
+    resetTracking();
     p.fill(sel ? 220 : 120);
-    p.textSize(18);
+    setFont(fontSolid, 17, 2);
     p.text(best > 0 ? "BEST  " + addCommas(best) : "—", b.x + b.w / 2, b.y + b.h - 28);
+    resetTracking();
     p.pop();
   }
 
@@ -409,12 +443,12 @@ new p5((p) => {
     p.push();
     p.textAlign(p.CENTER, p.CENTER);
     const tint = env.getLevelColor();
+    setFont(fontDisplay, 80, 10);
     p.fill(tint[0], tint[1], tint[2], 200 * a);
-    p.textSize(78);
     p.text("LEVEL " + bannerLevel, VW / 2, VH * 0.26);
     p.fill(255, 255, 255, 255 * a);
-    p.textSize(76);
     p.text("LEVEL " + bannerLevel, VW / 2, VH * 0.26);
+    resetTracking();
     p.pop();
   }
 

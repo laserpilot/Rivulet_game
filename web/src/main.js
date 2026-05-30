@@ -111,6 +111,7 @@ new p5((p) => {
 
     // Environment animates in every state for ambiance.
     if (state === STATE.PLAYING) env.setLevel(logic.level);
+    env.director.active = state === STATE.PLAYING; // only inject set-pieces in play
     env.update(dt60);
     const tint = env.getLevelColor();
     shake = Math.max(0, shake - 0.05 * dt60);
@@ -518,6 +519,7 @@ new p5((p) => {
       countdownT = 0;
       env.prevLevel = -1;
       env.setLevel(0);
+      env.director.reset();
       state = STATE.COUNTDOWN;
     } else if (state === STATE.GAMEOVER) {
       logic.reset();

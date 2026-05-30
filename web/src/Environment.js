@@ -5,6 +5,7 @@
 
 import { signedNoise, Tween, clamp, map } from "./util.js";
 import { levelTarget } from "./levels.js";
+import { Director } from "./Director.js";
 
 export const VW = 1136; // virtual width  (landscape)
 export const VH = 640;  // virtual height
@@ -33,10 +34,13 @@ function hsv(h, s, v) {
 export class Environment {
   constructor(p) {
     this.p = p;
-    this.leftNoise = new Float32Array(N);
-    this.rightNoise = new Float32Array(N);
+    // Scroll buffers now store the final lane FRACTION (0..1) per row, fed by the
+    // Director (noise gate or authored set-piece). 0.5 = centered.
+    this.fracL = new Float32Array(N).fill(0.5);
+    this.fracR = new Float32Array(N).fill(0.5);
     this.leftCursor = 10.0;
     this.rightCursor = 50.0;
+    this.director = new Director();
 
     // Live values (tweened toward each level's targets).
     const L0 = levelTarget(0);
@@ -80,6 +84,7 @@ export class Environment {
 
   setLevel(level) {
     this.level = level;
+    this.director.setLevel(level);
     if (level === this.prevLevel) return;
     this.prevLevel = level;
     const t = levelTarget(level);
@@ -118,21 +123,30 @@ export class Environment {
   }
 
   _shiftOnce() {
-    const p = this.p;
-    const ln = this.leftNoise, rn = this.rightNoise;
+    const out = this.director.next(this); // {fracL, fracR}; advances noise cursors via gateSample
+    const fl = this.fracL, fr = this.fracR;
     if (!this.reverse) {
-      for (let i = N - 1; i > 0; i--) ln[i] = ln[i - 1];
-      ln[0] = NOISE_STEP * signedNoise(p, this.leftCursor);
-      for (let i = N - 1; i > 0; i--) rn[i] = rn[i - 1];
-      rn[0] = NOISE_STEP * signedNoise(p, this.rightCursor);
+      for (let i = N - 1; i > 0; i--) { fl[i] = fl[i - 1]; fr[i] = fr[i - 1]; }
+      fl[0] = out.fracL; fr[0] = out.fracR;
     } else {
-      for (let i = 0; i < N - 1; i++) ln[i] = ln[i + 1];
-      ln[N - 1] = NOISE_STEP * signedNoise(p, this.leftCursor);
-      for (let i = 0; i < N - 1; i++) rn[i] = rn[i + 1];
-      rn[N - 1] = NOISE_STEP * signedNoise(p, this.rightCursor);
+      for (let i = 0; i < N - 1; i++) { fl[i] = fl[i + 1]; fr[i] = fr[i + 1]; }
+      fl[N - 1] = out.fracL; fr[N - 1] = out.fracR;
     }
+  }
+
+  // Sweep amplitude grows with the level's noiseAmpl (gentle/centered early,
+  // full-canvas sweep later). Kept <= 1 so the gate fraction needs no clamping.
+  _amp() { return clamp(map(this.noiseAmpl, 300, 1200, 0.4, 1.0), 0.2, 1.0); }
+
+  // The noise "gate": original behaviour, now expressed as a lane fraction.
+  // (NOISE_STEP cancels out: 0.5 + 0.5 * (NOISE_STEP*n / NOISE_STEP) * amp.)
+  gateSample() {
+    const amp = this._amp();
+    const fL = clamp(0.5 + 0.5 * signedNoise(this.p, this.leftCursor) * amp, 0, 1);
+    const fR = clamp(0.5 + 0.5 * signedNoise(this.p, this.rightCursor) * amp, 0, 1);
     this.leftCursor += this.noiseAmt;
     this.rightCursor += this.noiseAmt;
+    return { fracL: fL, fracR: fR };
   }
 
   _buildGeometry() {
@@ -140,10 +154,6 @@ export class Environment {
     this.wallR.length = 0; this.innerR.length = 0;
     const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
 
-    // Sweep amplitude grows with the level's noiseAmpl: gentle/centered early,
-    // full-canvas sweep later. With amp <= 1 the position fraction stays within
-    // [0,1] without clamping, so walls never flatten against the edges.
-    const amp = clamp(map(this.noiseAmpl, 300, 1200, 0.4, 1.0), 0.2, 1.0);
     // Band width, clamped so two bands + the min channel always fit on-screen.
     const W = clamp(this.safeWidth * this.modeWidthMul, 40, (VW - MIN_CHANNEL) / 2 - 10);
     const leftWallMax = VW - 2 * W - MIN_CHANNEL; // keeps the right band on-screen
@@ -152,9 +162,9 @@ export class Environment {
       const py = Math.abs(((i / N) * (VH + 20)) * sa);
       if (py > VH + 10) break;
 
-      // Normalized noise [-1,1] -> centered position fraction in [0,1].
-      const tL = 0.5 + 0.5 * (this.leftNoise[i] / NOISE_STEP) * amp;
-      const tR = 0.5 + 0.5 * (this.rightNoise[i] / NOISE_STEP) * amp;
+      // Lane fractions in [0,1] (from the Director: noise gate or set-piece).
+      const tL = this.fracL[i];
+      const tR = this.fracR[i];
 
       // Left river occupies [wallLx, wallLx + W], wallLx in [0, leftWallMax].
       const wallLx = tL * leftWallMax;

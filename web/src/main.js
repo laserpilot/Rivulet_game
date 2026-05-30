@@ -8,6 +8,7 @@ import { Input } from "./Input.js";
 import { ParticleSystem } from "./Particles.js";
 import { EnemyField } from "./Enemies.js";
 import { Backdrop } from "./Backdrop.js";
+import { AudioEngine } from "./Audio.js";
 import { addCommas } from "./util.js";
 
 const LEAD_OFFSET = 80;     // ships sit above the thumbs (ofApp triDisplace)
@@ -17,7 +18,9 @@ const HIDDEN = { x: VW / 2, y: -500 };
 const STATE = { START: "START", COUNTDOWN: "COUNTDOWN", PLAYING: "PLAYING", GAMEOVER: "GAMEOVER" };
 
 new p5((p) => {
-  let env, logic, player, input, particles, enemies, backdrop, scanlines;
+  let env, logic, player, input, particles, enemies, backdrop, scanlines, audio;
+  // Mute toggle hit-area (virtual coords), shown on START / GAMEOVER.
+  const muteBtn = { x: 28, y: VH - 78, w: 230, h: 52 };
   let state = STATE.START;
   let countdownT = 0;
   // virtual->screen transform
@@ -41,6 +44,7 @@ new p5((p) => {
     enemies = new EnemyField(p);
     backdrop = new Backdrop(p);
     scanlines = makeScanlines();
+    audio = new AudioEngine();
     input = new Input();
     input.attach(c.elt);
     computeTransform();
@@ -90,6 +94,9 @@ new p5((p) => {
     bannerT = Math.max(0, bannerT - dt60 / 60);
     particles.update(dt60);
     backdrop.update(dt60);
+    // Music warbles while hitting (only meaningful in-game).
+    audio.setHit(state === STATE.PLAYING && (logic.leftWallHit || logic.rightWallHit || logic.enemyHit));
+    audio.update(dt60);
 
     if (state === STATE.PLAYING) {
       logic.checkCollisions(env, leftPt, rightPt);
@@ -117,7 +124,8 @@ new p5((p) => {
       if (ehL && !prevEnemyL) triggerHit(leftPt);
       if (ehR && !prevEnemyR) triggerHit(rightPt);
       prevEnemyL = ehL; prevEnemyR = ehR;
-      if (logic.bonusBang) triggerBonus(leftPt, rightPt);
+      if (logic.bonusBang) { triggerBonus(leftPt, rightPt); audio.bonus(); }
+      if (logic.fingerLiftBang) audio.error();
       emberAccum += dt60;
       if (emberAccum > 2.5 && (logic.leftRisk > 0.6 || logic.rightRisk > 0.6)) {
         emberAccum = 0;
@@ -274,6 +282,34 @@ new p5((p) => {
       p.textSize(28);
       p.text("tap to retry", VW / 2, VH / 2 + 130);
     }
+
+    if (state === STATE.START || state === STATE.GAMEOVER) drawMuteButton();
+    p.pop();
+  }
+
+  function drawMuteButton() {
+    const on = audio.isEnabled();
+    const cy = muteBtn.y + muteBtn.h / 2;
+    const ix = muteBtn.x + 10;
+    p.push();
+    p.noStroke();
+    // speaker body + cone
+    p.fill(on ? 235 : 120);
+    p.rect(ix, cy - 8, 9, 16, 2);
+    p.triangle(ix + 7, cy - 14, ix + 7, cy + 14, ix + 21, cy);
+    if (on) {
+      p.noFill(); p.stroke(235); p.strokeWeight(2.5);
+      p.arc(ix + 18, cy, 16, 26, -Math.PI / 3, Math.PI / 3);
+      p.arc(ix + 18, cy, 30, 44, -Math.PI / 3, Math.PI / 3);
+    } else {
+      p.stroke(150); p.strokeWeight(3);
+      p.line(ix + 26, cy - 11, ix + 44, cy + 11);
+    }
+    p.noStroke();
+    p.fill(on ? 210 : 130);
+    p.textAlign(p.LEFT, p.CENTER);
+    p.textSize(26);
+    p.text(on ? "SOUND ON" : "SOUND OFF", muteBtn.x + 64, cy + 1);
     p.pop();
   }
 
@@ -362,6 +398,18 @@ new p5((p) => {
     const now = p.millis();
     if (now - lastTapMs < 300) return;
     lastTapMs = now;
+
+    // Resume/init audio on the user gesture (idempotent).
+    audio.init();
+
+    // Mute toggle (only shown on START / GAMEOVER) takes the tap.
+    if (state === STATE.START || state === STATE.GAMEOVER) {
+      const vx = (p.mouseX - tx) / scale, vy = (p.mouseY - ty) / scale;
+      if (vx >= muteBtn.x && vx <= muteBtn.x + muteBtn.w && vy >= muteBtn.y && vy <= muteBtn.y + muteBtn.h) {
+        audio.toggleMute();
+        return;
+      }
+    }
 
     if (state === STATE.START) {
       logic.reset();

@@ -14,6 +14,7 @@ const FADE_DIST = 80;          // fade in over the first N px on-screen
 export class EnemyField {
   constructor(p) {
     this.p = p;
+    this.modeMul = 1; // per-mode spawn-interval multiplier (set via setMode)
     this.reset();
   }
 
@@ -25,10 +26,14 @@ export class EnemyField {
 
   setLevel(level) { this.level = level; }
 
+  // Hard is near-lethal per contact, so make its enemies rarer — its challenge
+  // should come from tight patterns (precision), not enemy RNG.
+  setMode(mode) { this.modeMul = mode === "hard" ? 1.8 : mode === "easy" ? 1.2 : 1; }
+
   _interval() {
     // seconds between spawns; tightens with level (kept sparse so set-pieces
     // stay the focus — enemies live in the noise gates, not the patterns).
-    return clamp(4.5 - (this.level - START_LEVEL) * 0.25, 1.8, 4.5);
+    return clamp(4.5 - (this.level - START_LEVEL) * 0.25, 1.8, 4.5) * this.modeMul;
   }
 
   _spawn(env) {

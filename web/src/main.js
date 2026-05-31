@@ -72,6 +72,7 @@ new p5((p) => {
     computeTransform();
     logic.setMode(selectedMode);
     env.setMode(selectedMode);
+    enemies.setMode(selectedMode);
     // Prime the noise arrays so the menu shows fully-formed rivers immediately.
     env.setLevel(0);
     for (let i = 0; i < 180; i++) env.update(1);
@@ -514,6 +515,7 @@ new p5((p) => {
       env.setMode(selectedMode);
       logic.reset();
       enemies.reset();
+      enemies.setMode(selectedMode);
       prevEnemyL = prevEnemyR = false;
       lastLevel = 0; flashV = 0; bannerT = 0; bonusFlashT = 0;
       countdownT = 0;

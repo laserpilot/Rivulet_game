@@ -196,7 +196,8 @@ new p5((p) => {
     if (inGame) {
       player.draw(
         leftPt, rightPt, tint, logic.leftWallHit, logic.rightWallHit,
-        inGame ? logic.leftRisk : 0, inGame ? logic.rightRisk : 0
+        logic.leftRisk, logic.rightRisk,
+        logic.health / logic.maxHealth, logic.leftInSafe, logic.rightInSafe
       );
     }
     particles.draw();

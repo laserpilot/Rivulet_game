@@ -90,6 +90,9 @@ export class Director {
       }
     }
 
+    // Pieces may author in (center, width); convert to gate fractions.
+    if (raw.center !== undefined) raw = env.fracFromCenterWidth(raw.center, raw.width);
+
     // Seam blend — smoothstep so the wall eases out at BOTH ends (no kink).
     if (this.blendLeft > 0 && this.active) {
       let k = 1 - this.blendLeft / BLEND;

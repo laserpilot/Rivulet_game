@@ -222,6 +222,24 @@ export class Environment {
     };
   }
 
+  // Convert a set-piece's (center, width) in [0,1] to gate fractions, using the
+  // same containment as the noise. center = channel center across the screen,
+  // width = channel width (0 = MIN_CHANNEL pinch, 1 = widest that still fits).
+  // Lets pieces drive clean opposite-direction (converge/diverge) motion.
+  fracFromCenterWidth(center, width) {
+    const W = clamp(this.safeWidth * this.modeWidthMul, 40, (VW - MIN_CHANNEL) / 2 - 10);
+    const leftWallMax = VW - 2 * W - MIN_CHANNEL;
+    const maxCw = VW - 2 * W;
+    const Cw = clamp(MIN_CHANNEL + clamp(width, 0, 1) * (maxCw - MIN_CHANNEL), MIN_CHANNEL, maxCw);
+    const cxMin = Cw / 2 + W, cxMax = VW - Cw / 2 - W;
+    const Cx = cxMin + clamp(center, 0, 1) * Math.max(0, cxMax - cxMin);
+    const innerL = Cx - Cw / 2;
+    const fracL = leftWallMax > 1 ? clamp((innerL - W) / leftWallMax, 0, 1) : 0;
+    const room = VW - W - innerL - MIN_CHANNEL;
+    const fracR = room > 1 ? clamp((Cw - MIN_CHANNEL) / room, 0, 1) : 0;
+    return { fracL, fracR };
+  }
+
   getLevelColor() { return hsv(this.hue, 0.7, 1.0); }
 
   // ---------------------------------------------------------------- rendering

@@ -26,8 +26,9 @@ export class EnemyField {
   setLevel(level) { this.level = level; }
 
   _interval() {
-    // seconds between spawns; tightens with level.
-    return clamp(2.6 - (this.level - START_LEVEL) * 0.2, 0.7, 2.6);
+    // seconds between spawns; tightens with level (kept sparse so set-pieces
+    // stay the focus — enemies live in the noise gates, not the patterns).
+    return clamp(4.5 - (this.level - START_LEVEL) * 0.25, 1.8, 4.5);
   }
 
   _spawn(env) {
@@ -51,8 +52,9 @@ export class EnemyField {
   }
 
   update(dt60, env) {
-    // Spawn.
-    if (this.level >= START_LEVEL) {
+    // Spawn — but never during a set-piece, so authored patterns stay clean.
+    const inPiece = env.director && env.director.active && env.director.state === "piece";
+    if (this.level >= START_LEVEL && !inPiece) {
       this.spawnAccum += dt60 / 60;
       if (this.spawnAccum >= this._interval()) {
         this.spawnAccum = 0;

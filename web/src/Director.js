@@ -5,8 +5,8 @@
 
 import { PIECES, maxTier } from "./setpieces.js";
 
-const BLEND = 12;         // samples to ease across a gate<->piece seam
-const INITIAL_GATE = 200; // samples of noise before the first piece of a run
+const BLEND = 40;         // samples to ease across a gate<->piece seam (smoothstepped)
+const INITIAL_GATE = 220; // samples of noise before the first piece of a run
 
 function mulberry32(a) {
   return function () {
@@ -70,14 +70,15 @@ export class Director {
           this.piece = piece;
           this.currentPieceName = piece.name;
           this.blendLeft = BLEND;
-          raw = piece.fn(0);
+          raw = piece.fn(0, 0);
           this.pieceIdx = 1;
         }
       }
     } else { // piece
       const len = this.piece.length;
-      const phase = len <= 1 ? 0 : this.pieceIdx / (len - 1);
-      raw = this.piece.fn(phase);
+      const s = this.pieceIdx;
+      const phase = len <= 1 ? 0 : s / (len - 1);
+      raw = this.piece.fn(phase, s);
       this.pieceIdx++;
       if (this.pieceIdx >= len) {
         this.state = "gate";
@@ -89,9 +90,10 @@ export class Director {
       }
     }
 
-    // Seam blend (ease from the previous output toward the new segment).
+    // Seam blend — smoothstep so the wall eases out at BOTH ends (no kink).
     if (this.blendLeft > 0 && this.active) {
-      const k = 1 - this.blendLeft / BLEND;
+      let k = 1 - this.blendLeft / BLEND;
+      k = k * k * (3 - 2 * k);
       raw = {
         fracL: this.prev.fracL + (raw.fracL - this.prev.fracL) * k,
         fracR: this.prev.fracR + (raw.fracR - this.prev.fracR) * k,

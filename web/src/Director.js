@@ -32,6 +32,7 @@ export class Director {
     this.blendLeft = 0;
     this.currentPieceName = null;   // for debug / future scoring
     this.pieceJustCleared = false;  // one-call signal (Phase 2 combo hook)
+    this.inPiece = false;           // true while a set-piece is on screen (segment grading)
   }
 
   setLevel(level) { this.level = level; }
@@ -52,6 +53,9 @@ export class Director {
   // One head sample: {fracL, fracR}.
   next(env) {
     this.pieceJustCleared = false;
+    // We're navigating a piece whenever the active state is "piece" (the
+    // clearing sample below is still part of the piece it completes).
+    this.inPiece = this.active && this.state === "piece";
     let raw;
 
     if (!this.active) {

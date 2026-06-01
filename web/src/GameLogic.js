@@ -9,23 +9,46 @@ import { VW } from "./Environment.js";
 const FINGER_OFFSET = 55; // half player radius; check the outer edge of each ship
 const RISK_RANGE = 70;    // px from the wall within the safe band that counts as a near-miss
 
+// Set-piece "segment" grading (Phase 2). Some pieces (opposite-motion,
+// converge/diverge, asymmetric) make it geometrically impossible to keep BOTH
+// ships safe the whole way through — so we forgive a slice of in-contact time:
+// spending up to SEG_FORGIVE of the segment hitting still grades as PERFECT,
+// and the grade ramps linearly to 0 at SEG_TOLERANCE. Keeps hard pieces fair.
+const SEG_FORGIVE = 0.12;
+const SEG_TOLERANCE = 0.55;
+
 // Per-mode tuning, ported from GameLogic.mm resetGame() + updateLevel().
+//
+// Combo / style multiplier (Phase 2). Tony-Hawk model: while both ships are
+// safe the multiplier ONLY climbs — never dips — so staying safe never costs
+// you combo. Near-miss (risk) is the headline source: hugging a wall climbs
+// fast toward `comboMax`, while safe-center play climbs slowly to a low
+// `comboHold` and stops. Banked value persists until you bail — a hit decays it
+// steeply toward 1x (never a hard reset); finger-lift / out-of-band decays it
+// gently (`comboIdle`). Hard mode climbs faster and caps higher so risky play
+// scores disproportionately.
 export const MODE_ORDER = ["easy", "normal", "hard"];
 export const MODES = {
   easy: {
     label: "EASY", hitPenalty: 0.65, timeBtwnHits: 0.2, fingLiftTime: 3,
     amountForBonus: 700, scoreIncrement: 100, bonusScoreAmount: 10000,
     levelInc: 104000, key: "rivulet.easy.highscore",
+    comboHold: 1.6, comboMax: 4, comboGain: 0.020,
+    comboHitDecay: 0.86, comboIdle: 0.006, clearBump: 0.4,
   },
   normal: {
     label: "NORMAL", hitPenalty: 2, timeBtwnHits: 0.1, fingLiftTime: 2,
     amountForBonus: 300, scoreIncrement: 100, bonusScoreAmount: 10000,
     levelInc: 52000, key: "rivulet.normal.highscore",
+    comboHold: 1.8, comboMax: 6, comboGain: 0.026,
+    comboHitDecay: 0.83, comboIdle: 0.009, clearBump: 0.5,
   },
   hard: {
     label: "HARD", hitPenalty: 50, timeBtwnHits: 1.0, fingLiftTime: 2,
     amountForBonus: 300, scoreIncrement: 150, bonusScoreAmount: 10000,
     levelInc: 52000, key: "rivulet.hard.highscore",
+    comboHold: 2.0, comboMax: 9, comboGain: 0.034,
+    comboHitDecay: 0.80, comboIdle: 0.012, clearBump: 0.6,
   },
 };
 
@@ -55,6 +78,23 @@ export class GameLogic {
     this.bonusScoreAmount = m.bonusScoreAmount;
     this.levelInc = m.levelInc;
 
+    // Combo / style multiplier (Phase 2).
+    this.comboHold = m.comboHold;
+    this.comboMax = m.comboMax;
+    this.comboGain = m.comboGain;
+    this.comboHitDecay = m.comboHitDecay;
+    this.comboIdle = m.comboIdle;
+    this.clearBump = m.clearBump;
+    this.multiplier = 1;          // live style multiplier (1 .. comboMax)
+    this.maxMultiplier = 1;       // peak reached this run (game-over stat)
+    this.styleScore = 0;          // score earned from the multiplier above 1x
+    this.pendingClears = 0;       // clean set-piece clears awaiting reward
+    this.clearBang = false;       // one-frame event flag (clean clear rewarded)
+    this.inSegment = false;       // set by main: currently inside an authored piece
+    this.segFrames = 0;           // dt60 accumulated over the current segment
+    this.segHitFrames = 0;        // dt60 spent in contact during the current segment
+    this.lastSegmentGrade = 0;    // 0..1 cleanliness of the last cleared segment
+
     this.leftInSafe = false; this.rightInSafe = false;
     this.leftWallHit = true;  this.rightWallHit = true;
     this.leftRisk = 0; this.rightRisk = 0; // 0..1 near-miss proximity to the wall
@@ -76,6 +116,22 @@ export class GameLogic {
     return Math.floor(this.runScore) + this.bonusAchievedTotal * this.bonusScoreAmount;
   }
 
+  // Game-over breakdown: total = survival + style. `styleBonus` is the score
+  // earned purely from the multiplier; `survivalScore` is everything else
+  // (base accrual + bonuses) the way it would read at a flat 1x.
+  get styleBonus() { return Math.floor(this.styleScore); }
+  get survivalScore() {
+    return Math.floor(this.runScore - this.styleScore) + this.bonusAchievedTotal * this.bonusScoreAmount;
+  }
+  // Base survival accrual, with the style multiplier's contribution removed.
+  // Level progression is driven off THIS (not runScore) so stylish play doesn't
+  // ramp difficulty faster than plain survival would.
+  get baseScore() { return this.runScore - this.styleScore; }
+
+  // Called by main when the Director clears a set-piece cleanly. Banked and
+  // applied in update() so the bump participates in the equilibrium/drag.
+  registerClear(n = 1) { this.pendingClears += n; }
+
   get bonusProgress() {
     return clamp(this.bonusCounter / this.amountForBonus, 0, 1);
   }
@@ -83,12 +139,13 @@ export class GameLogic {
   // 0..1 progress toward the next level (for the HUD progress meter).
   get levelProgress() {
     const inc = this.levelInc;
+    const s = this.baseScore;
     if (this.level === 0) {
       const end = Math.max(30000, inc - 24000);
-      return clamp(this.runScore / end, 0, 1);
+      return clamp(s / end, 0, 1);
     }
     const prev = this.level * inc - 24000;
-    return clamp((this.runScore - prev) / inc, 0, 1);
+    return clamp((s - prev) / inc, 0, 1);
   }
 
   // Update collision flags from the environment geometry. leftPt/rightPt are
@@ -114,15 +171,60 @@ export class GameLogic {
   update(dt60, fingerCount) {
     this.fingerLiftBang = false;
     this.bonusBang = false;
+    this.clearBang = false;
     if (this.gameOver) return;
     const dtSec = dt60 / 60;
 
     const bothSafe = this.leftInSafe && this.rightInSafe;
     const anyHit = this.leftWallHit || this.rightWallHit || this.enemyHit;
 
-    // Scoring + bonus meter while safely in both lanes.
+    // --- Combo / style multiplier ----------------------------------------
+    // While safe the multiplier ONLY climbs (never dips): each frame it rises
+    // toward a target set by how hard you're playing — near-miss risk aims at
+    // comboMax, safe-center aims at the low comboHold — and whatever you've
+    // banked persists. It only drops on a hit (steep) or finger-lift (gentle).
+    if (anyHit) {
+      // Steep decay toward 1x while in contact — never a hard reset, so a
+      // quick correction keeps most of the combo; lingering on a wall kills it.
+      this.multiplier = 1 + (this.multiplier - 1) * Math.pow(this.comboHitDecay, dt60);
+    } else if (bothSafe) {
+      const risk = Math.max(this.leftRisk, this.rightRisk);
+      const target = this.comboHold + (this.comboMax - this.comboHold) * risk;
+      if (this.multiplier < target) {
+        // Hugging (high risk) climbs faster than centering (low risk).
+        this.multiplier = Math.min(target, this.multiplier + this.comboGain * (0.3 + risk) * dt60);
+      }
+    } else {
+      // Idle (finger lift / between bands): gentle decay so you must keep
+      // performing to hold a high multiplier.
+      this.multiplier = Math.max(1, this.multiplier - this.comboIdle * dt60);
+    }
+    // Track how cleanly the current segment is being held (for grading on clear).
+    if (this.inSegment) {
+      this.segFrames += dt60;
+      if (anyHit) this.segHitFrames += dt60;
+    }
+    // Reward cleared set-pieces with a GRADED bump: clean runs bump hard, messy
+    // ones little or nothing, with the forgiveness band so impossible-to-hug
+    // pieces still grade well. Drag pulls the bump back over time.
+    if (this.pendingClears > 0) {
+      const hitFrac = this.segFrames > 0 ? this.segHitFrames / this.segFrames : 0;
+      const grade = clamp(1 - Math.max(0, hitFrac - SEG_FORGIVE) / (SEG_TOLERANCE - SEG_FORGIVE), 0, 1);
+      this.lastSegmentGrade = grade;
+      this.multiplier = clamp(this.multiplier + this.pendingClears * this.clearBump * grade, 1, this.comboMax);
+      this.pendingClears = 0;
+      this.segFrames = 0;
+      this.segHitFrames = 0;
+      this.clearBang = true;
+    }
+    if (this.multiplier > this.maxMultiplier) this.maxMultiplier = this.multiplier;
+
+    // Scoring + bonus meter while safely in both lanes. The multiplier scales
+    // the score rate; the portion above 1x is banked as style for the breakdown.
     if (bothSafe && !anyHit) {
-      this.runScore += this.scoreIncrement * dt60;
+      const base = this.scoreIncrement * dt60;
+      this.runScore += base * this.multiplier;
+      this.styleScore += base * (this.multiplier - 1);
       this.bonusCounter += dt60;
       if (this.bonusCounter >= this.amountForBonus) {
         this.bonusAchievedTotal++;
@@ -171,10 +273,11 @@ export class GameLogic {
   }
 
   updateLevel() {
-    if (this.runScore < 30000) {
+    const s = this.baseScore;
+    if (s < 30000) {
       this.level = 0;
     } else {
-      this.level = Math.floor((this.runScore + 24000) / this.levelInc);
+      this.level = Math.floor((s + 24000) / this.levelInc);
     }
   }
 }

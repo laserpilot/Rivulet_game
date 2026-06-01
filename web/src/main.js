@@ -54,6 +54,17 @@ new p5((p) => {
   let emberAccum = 0;            // throttles near-miss embers
   // level-transition flair
   let lastLevel = 0, flashV = 0, bannerT = 0, bannerLevel = 0;
+  // combo / style flair
+  let prevClears = 0;            // last-seen env.pieceClears (delta = new clears)
+  let prevMultInt = 1;           // last whole multiplier (detects milestone crossings)
+  let comboFlashT = 0;           // multiplier-readout pulse (1 -> 0)
+  // Style notification zone (top-right, under the multiplier): a short stack of
+  // transient labels (segment grades, milestones) that explain the multiplier.
+  let notes = [];                // {text, color:[r,g,b], t:1->0, big}
+  function pushNote(text, color, big = false) {
+    notes.unshift({ text, color: [color[0], color[1], color[2]], t: 1, big });
+    if (notes.length > 4) notes.pop();
+  }
 
   p.setup = () => {
     const c = p.createCanvas(p.windowWidth, p.windowHeight);
@@ -114,11 +125,17 @@ new p5((p) => {
     if (state === STATE.PLAYING) env.setLevel(logic.level);
     env.director.active = state === STATE.PLAYING; // only inject set-pieces in play
     env.update(dt60);
+    // New clean set-piece clears since last frame (Director latches into env).
+    const newClears = env.pieceClears - prevClears;
+    prevClears = env.pieceClears;
     const tint = env.getLevelColor();
     shake = Math.max(0, shake - 0.05 * dt60);
     flashV = Math.max(0, flashV - 0.05 * dt60);
     bannerT = Math.max(0, bannerT - dt60 / 60);
     bonusFlashT = Math.max(0, bonusFlashT - 0.02 * dt60);
+    comboFlashT = Math.max(0, comboFlashT - 0.04 * dt60);
+    for (const nt of notes) nt.t -= 0.011 * dt60;
+    if (notes.length) notes = notes.filter((nt) => nt.t > 0);
     particles.update(dt60);
     backdrop.update(dt60);
     // Music warbles while hitting (only meaningful in-game).
@@ -134,6 +151,11 @@ new p5((p) => {
       const ehL = enemies.collide(leftPt, "left");
       const ehR = enemies.collide(rightPt, "right");
       logic.enemyHit = ehL || ehR;
+
+      // Tell logic whether we're inside an authored set-piece (for segment
+      // grading) and bank any clears so update() grades + rewards them.
+      logic.inSegment = env.director.inPiece;
+      if (newClears > 0) logic.registerClear(newClears);
 
       logic.update(dt60, f.count);
 
@@ -151,8 +173,30 @@ new p5((p) => {
       if (ehL && !prevEnemyL) triggerHit(leftPt);
       if (ehR && !prevEnemyR) triggerHit(rightPt);
       prevEnemyL = ehL; prevEnemyR = ehR;
-      if (logic.bonusBang) { triggerBonus(leftPt, rightPt); audio.bonus(); bonusFlashT = 1; }
+      if (logic.bonusBang) {
+        triggerBonus(leftPt, rightPt); audio.bonus(); bonusFlashT = 1;
+        pushNote("BONUS +" + addCommas(logic.bonusScoreAmount), [255, 225, 140], true);
+      }
       if (logic.fingerLiftBang) audio.error();
+
+      // --- combo / style flair ---
+      // Clean clears post a graded notification (this is what makes the
+      // multiplier legible — you see the segment you just earned).
+      if (logic.clearBang) {
+        const g = logic.lastSegmentGrade;
+        const label = g >= 0.92 ? "PERFECT SEGMENT" : g >= 0.6 ? "CLEAN SEGMENT"
+          : g > 0.15 ? "SEGMENT CLEAR" : "SEGMENT";
+        pushNote(label, tint, g >= 0.92);
+        if (g > 0.15) { triggerClear(leftPt, rightPt, tint); comboFlashT = 1; }
+      }
+      const mInt = Math.floor(logic.multiplier);
+      if (mInt > prevMultInt && mInt >= 2) { // crossed a whole multiplier upward
+        comboFlashT = 1;
+        pushNote("x" + mInt + " COMBO", tint, true);
+        const rx = VW - 90;
+        particles.burst(rx, 70, { count: 16, color: tint, speed: 7, size: 6, life: 40, drag: 0.92 });
+      }
+      prevMultInt = mInt;
       emberAccum += dt60;
       if (emberAccum > 2.5 && (logic.leftRisk > 0.6 || logic.rightRisk > 0.6)) {
         emberAccum = 0;
@@ -237,50 +281,101 @@ new p5((p) => {
       const tint = env.getLevelColor();
       const t = p.millis();
 
-      // Score (center).
+      // === Center: score + a thin, unobtrusive level line (keep the play
+      //     sightline clear). =================================================
       p.textAlign(p.CENTER, p.TOP);
-      p.fill(255);
-      setFont(fontSolid, 50, 3);
-      p.text(addCommas(logic.totalScore), VW / 2, 12);
+      p.fill(235);
+      setFont(fontSolid, 38, 3);
+      p.text(addCommas(logic.totalScore), VW / 2, 8);
       resetTracking();
-
-      // Level-progress meter (under the score) — shows how close the next level is.
-      const lpW = 400, lpH = 12, lpX = VW / 2 - lpW / 2, lpY = 70;
-      p.fill(35); p.rect(lpX, lpY, lpW, lpH, 6);
-      p.fill(tint[0], tint[1], tint[2]); p.rect(lpX, lpY, lpW * logic.levelProgress, lpH, 6);
-      setFont(fontSolid, 15, 1); p.fill(255, 200); p.textAlign(p.LEFT, p.CENTER);
-      p.text("LEVEL " + logic.level, lpX, lpY + lpH + 13);
+      const llW = 240, llH = 5, llX = VW / 2 - llW / 2, llY = 58;
+      p.fill(40); p.rect(llX, llY, llW, llH, 3);
+      p.fill(tint[0], tint[1], tint[2]); p.rect(llX, llY, llW * logic.levelProgress, llH, 3);
+      setFont(fontSolid, 12, 1);
       p.fill(120); p.textAlign(p.RIGHT, p.CENTER);
-      p.text("LEVEL " + (logic.level + 1), lpX + lpW, lpY + lpH + 13);
+      p.text(logic.level, llX - 8, llY + llH / 2);
+      p.textAlign(p.LEFT, p.CENTER);
+      p.text(logic.level + 1, llX + llW + 8, llY + llH / 2);
       resetTracking();
 
-      // Health (top-left) — reddens when low.
-      const hw = 300, hh = 18, hx = 30, hy = 30;
+      // === Left: HEALTH — your life, the only stat on this side. =============
+      const hw = 270, hh = 16, hx = 30, hy = 34;
       const frac = Math.max(0, logic.health / logic.maxHealth);
       const hc = frac < 0.3 ? [255, 70, 70] : tint;
-      p.textAlign(p.LEFT, p.BOTTOM); p.fill(150); p.textSize(15);
-      p.text("HEALTH", hx, hy - 5);
-      p.fill(35); p.rect(hx, hy, hw, hh, 9);
-      p.fill(hc[0], hc[1], hc[2]); p.rect(hx, hy, hw * frac, hh, 9);
+      p.textAlign(p.LEFT, p.BOTTOM); p.fill(150); setFont(fontSolid, 14, 1);
+      p.text("HEALTH", hx, hy - 4); resetTracking();
+      p.fill(35); p.rect(hx, hy, hw, hh, 8);
+      p.fill(hc[0], hc[1], hc[2]); p.rect(hx, hy, hw * frac, hh, 8);
 
-      // Bonus (top-right) — labelled, pulses near full, flashes on achieve.
-      const bw = 300, bh = 18, bx = VW - 30 - bw, by = 30;
-      const prog = logic.bonusProgress;
-      p.textAlign(p.RIGHT, p.BOTTOM); p.fill(255, 225, 140); p.textSize(15);
-      p.text("BONUS  x" + logic.bonusAchievedTotal, bx + bw, by - 5);
-      p.fill(35); p.rect(bx, by, bw, bh, 9);
-      const fc = bonusFlashT > 0 ? 255 * (0.5 + 0.5 * Math.sin(t * 0.05)) : 0;
-      p.fill(255, 225 + fc * 0.12, 140 + fc * 0.45); p.rect(bx, by, bw * prog, bh, 9);
-      if (prog > 0.8) { // glow as a bonus approaches
-        p.fill(255, 240, 170, 90 * (0.5 + 0.5 * Math.sin(t * 0.02)));
-        p.rect(bx, by, bw * prog, bh, 9);
+      // === Right: SCORE BOOSTERS — the two things that grow your score, side
+      //     by side. STYLE multiplier (scales the score rate) on top, the
+      //     survival BONUS meter (flat +lumps over time) right beneath it. =====
+      const rx = VW - 30; // right edge for right-aligned text
+      const mult = logic.multiplier;
+      const norm = logic.comboMax > 1 ? (mult - 1) / (logic.comboMax - 1) : 0; // 0..1
+      const hot = Math.min(1, norm + 0.5 * comboFlashT);
+      const mc = [
+        tint[0] + (255 - tint[0]) * hot,
+        tint[1] + (255 - tint[1]) * hot,
+        tint[2] + (255 - tint[2]) * hot,
+      ];
+      const mSize = (44 + 20 * norm) * (1 + 0.16 * comboFlashT);
+      const mAlpha = mult < 1.05 ? 110 : 255;
+      p.textAlign(p.RIGHT, p.TOP);
+      if (norm > 0.02 || comboFlashT > 0.01) { // additive glow underlay
+        p.push();
+        p.blendMode(p.ADD);
+        setFont(fontDisplay, mSize, 3);
+        p.fill(mc[0], mc[1], mc[2], (50 + 110 * norm) * (0.4 + 0.6 * comboFlashT) + 40 * norm);
+        p.text("x" + mult.toFixed(1), rx, 6);
+        p.pop();
       }
-      // Bonus-achieved popup, rises and fades above the meter.
-      if (bonusFlashT > 0.001) {
-        p.textAlign(p.RIGHT, p.BOTTOM);
-        p.fill(255, 235, 150, 255 * bonusFlashT);
-        p.textSize(26);
-        p.text("+" + addCommas(logic.bonusScoreAmount), bx + bw, by - 26 - (1 - bonusFlashT) * 40);
+      setFont(fontDisplay, mSize, 3);
+      p.fill(mc[0], mc[1], mc[2], mAlpha);
+      p.text("x" + mult.toFixed(1), rx, 6);
+      resetTracking();
+      // Caption so it's clear this multiplies the SCORE.
+      p.textAlign(p.RIGHT, p.TOP); setFont(fontSolid, 13, 2);
+      p.fill(mc[0], mc[1], mc[2], 170);
+      p.text("STYLE × SCORE", rx, 82);
+      resetTracking();
+
+      // Bonus meter (survival lumps) — grouped directly under the multiplier.
+      const bw = 230, bh = 14, bx = rx - bw, by = 110;
+      const prog = logic.bonusProgress;
+      p.textAlign(p.RIGHT, p.BOTTOM); p.fill(255, 225, 140); setFont(fontSolid, 13, 1);
+      p.text("BONUS  x" + logic.bonusAchievedTotal, rx, by - 4); resetTracking();
+      p.fill(35); p.rect(bx, by, bw, bh, 7);
+      const fc = bonusFlashT > 0 ? 255 * (0.5 + 0.5 * Math.sin(t * 0.05)) : 0;
+      p.fill(255, 225 + fc * 0.12, 140 + fc * 0.45); p.rect(bx, by, bw * prog, bh, 7);
+      if (prog > 0.8) {
+        p.fill(255, 240, 170, 90 * (0.5 + 0.5 * Math.sin(t * 0.02)));
+        p.rect(bx, by, bw * prog, bh, 7);
+      }
+
+      // Live source indicator — shows WHAT is feeding the multiplier right now.
+      const risk = Math.max(logic.leftRisk, logic.rightRisk);
+      const building = logic.leftInSafe && logic.rightInSafe &&
+        !(logic.leftWallHit || logic.rightWallHit || logic.enemyHit);
+      if (building && risk > 0.4) {
+        const pulse = 0.55 + 0.45 * Math.sin(t * 0.012);
+        p.textAlign(p.RIGHT, p.TOP); setFont(fontSolid, 17, 2);
+        p.fill(tint[0], tint[1], tint[2], 255 * pulse);
+        p.text("▲ NEAR MISS", rx, 138);
+        resetTracking();
+      }
+
+      // Notification stack (segment grades, milestones, bonus lumps) — newest
+      // on top, fades. One place for every "your score went up" event.
+      let ny = 166;
+      for (const nt of notes) {
+        const a = Math.min(1, nt.t * 1.6);
+        p.textAlign(p.RIGHT, p.TOP);
+        setFont(fontSolid, nt.big ? 26 : 20, 2);
+        p.fill(nt.color[0], nt.color[1], nt.color[2], 255 * a);
+        p.text(nt.text, rx - (1 - nt.t) * 16, ny);
+        resetTracking();
+        ny += nt.big ? 34 : 28;
       }
     }
 
@@ -321,25 +416,35 @@ new p5((p) => {
       p.textAlign(p.CENTER, p.CENTER);
       setFont(fontDisplay, 96, 8);
       p.fill(255, 80, 80);
-      p.text("WIPED OUT", VW / 2, VH * 0.27);
+      p.text("WIPED OUT", VW / 2, VH * 0.24);
       resetTracking();
+      // Blended total, then the survival + style breakdown the multiplier earned.
       setFont(fontSolid, 64, 4);
       p.fill(255);
-      p.text(addCommas(logic.totalScore), VW / 2, VH * 0.47);
+      p.text(addCommas(logic.totalScore), VW / 2, VH * 0.42);
+      resetTracking();
+      const goTint = env.getLevelColor();
+      setFont(fontSolid, 22, 2);
+      p.fill(170);
+      p.text("SURVIVAL  " + addCommas(logic.survivalScore), VW / 2 - 200, VH * 0.525);
+      p.fill(goTint[0], goTint[1], goTint[2]);
+      p.text("STYLE  +" + addCommas(logic.styleBonus), VW / 2 + 200, VH * 0.525);
+      p.fill(130);
+      p.text("PEAK COMBO  x" + logic.maxMultiplier.toFixed(1), VW / 2, VH * 0.585);
       resetTracking();
       if (logic.isNewHighScore) {
         setFont(fontSolid, 30, 6);
         p.fill(255, 230, 120);
-        p.text("NEW BEST!", VW / 2, VH * 0.58);
+        p.text("NEW BEST!", VW / 2, VH * 0.66);
       } else {
         setFont(fontSolid, 24, 3);
         p.fill(150);
-        p.text(logic.modeLabel + " BEST  " + addCommas(logic.highScore), VW / 2, VH * 0.58);
+        p.text(logic.modeLabel + " BEST  " + addCommas(logic.highScore), VW / 2, VH * 0.66);
       }
       resetTracking();
       setFont(fontSolid, 26, 4);
       p.fill(120 + 120 * (0.5 + 0.5 * Math.sin(p.millis() / 350)));
-      p.text("TAP TO RETRY", VW / 2, VH * 0.70);
+      p.text("TAP TO RETRY", VW / 2, VH * 0.75);
       resetTracking();
     }
 
@@ -466,6 +571,13 @@ new p5((p) => {
       particles.burst(pt.x, pt.y, { count: 28, color: [255, 210, 90], speed: 8, size: 7, life: 52, drag: 0.93 });
     }
   }
+  function triggerClear(leftPt, rightPt, tint) {
+    shake = Math.min(1.2, shake + 0.15);
+    for (const pt of [leftPt, rightPt]) {
+      if (!pt || pt.y < -100) continue;
+      particles.burst(pt.x, pt.y, { count: 20, color: tint, speed: 9, size: 7, life: 46, drag: 0.92 });
+    }
+  }
   function triggerGameOver(leftPt, rightPt) {
     shake = 1.2;
     // Fall back to mid-screen if a ship is hidden (e.g. finger-lift death).
@@ -519,6 +631,7 @@ new p5((p) => {
       enemies.setMode(selectedMode);
       prevEnemyL = prevEnemyR = false;
       lastLevel = 0; flashV = 0; bannerT = 0; bonusFlashT = 0;
+      comboFlashT = 0; notes = []; prevMultInt = 1; prevClears = env.pieceClears;
       countdownT = 0;
       env.prevLevel = -1;
       env.setLevel(0);

@@ -76,4 +76,12 @@ hard) on a wall/enemy hit:
   it (the "curated" half of endless + curated).
 - **Enemy-formation set-pieces:** designed enemy patterns (gauntlet with one
   gap, pincer) as a piece type — the Director can script `EnemyField` formations.
+- **Third/fourth-touch power (idea):** use an extra finger as an active ability
+  for getting through the hardest passages — either a **shield** that tanks a
+  bump/enemy without breaking the combo, or a **time-dilation** slow-mo that
+  buys reaction time on tight *continuous* sweeps. Open questions: charge/cooldown
+  vs a limited resource; should using it cost style (so purists avoid it)? It
+  pairs naturally with the Phase 2 multiplier — e.g. shielding *preserves* combo,
+  dilation lets you hold near-miss longer. Needs `Input` to surface a 3rd/4th
+  pointer (currently sorted to left/right only).
 - Online leaderboard; desktop control scheme.

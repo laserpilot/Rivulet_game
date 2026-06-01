@@ -41,6 +41,11 @@ export class Environment {
     this.leftCursor = 10.0;
     this.rightCursor = 50.0;
     this.director = new Director();
+    // Monotonic count of cleanly-cleared set-pieces. The Director's
+    // pieceJustCleared is a per-sample flag and update() may step the scroll
+    // several times per frame, so we latch clears into a counter the game loop
+    // reads by delta (Phase 2 combo hook).
+    this.pieceClears = 0;
 
     // Live values (tweened toward each level's targets).
     const L0 = levelTarget(0);
@@ -124,6 +129,7 @@ export class Environment {
 
   _shiftOnce() {
     const out = this.director.next(this); // {fracL, fracR}; advances noise cursors via gateSample
+    if (this.director.pieceJustCleared) this.pieceClears++;
     const fl = this.fracL, fr = this.fracR;
     if (!this.reverse) {
       for (let i = N - 1; i > 0; i--) { fl[i] = fl[i - 1]; fr[i] = fr[i - 1]; }

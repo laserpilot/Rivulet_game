@@ -7,6 +7,10 @@ export class Input {
     this.pointers = new Map(); // pointerId -> {x, y} in CSS px relative to canvas
     // Transform from virtual->screen that main applies: screen = virtual*scale + (tx,ty)
     this.scale = 1; this.tx = 0; this.ty = 0;
+    // Short finger-state history for gesture recognition (trick zones). Stamped
+    // with real wall-clock time so slow-mo never distorts it.
+    this.hist = [];
+    this.histMax = 48;
   }
 
   attach(canvasEl) {
@@ -44,4 +48,21 @@ export class Input {
     return { count: 2, left: pts[0], right: pts[1] };
   }
 
+  // Up to two pointers in STABLE identity order (sorted by pointerId), in virtual
+  // coords. Unlike getFingers() these are NOT x-sorted, so a left/right swap is
+  // visible — needed to detect the switchback (cross-and-return) trick.
+  getRawPointers() {
+    const ids = [...this.pointers.keys()].sort((a, b) => a - b).slice(0, 2);
+    return ids.map((id) => this._toVirtual(this.pointers.get(id)));
+  }
+
+  // Push one frame of finger state into the history ring. `t` is wall-clock ms
+  // (p.millis()). Returns {count, sep} (sep = finger separation, -1 if <2 down).
+  sampleHistory(t) {
+    const f = this.getFingers();
+    const sep = f.count >= 2 ? f.right.x - f.left.x : -1;
+    this.hist.push({ t, count: f.count, sep });
+    if (this.hist.length > this.histMax) this.hist.shift();
+    return { count: f.count, sep };
+  }
 }

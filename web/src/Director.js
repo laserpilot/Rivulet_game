@@ -7,6 +7,10 @@ import { PIECES, maxTier } from "./setpieces.js";
 
 const BLEND = 40;         // samples to ease across a gate<->piece seam (smoothstepped)
 const INITIAL_GATE = 220; // samples of noise before the first piece of a run
+const ZONE_LEN = 80;      // preferred trick-band length, in samples (the gesture window)
+const ZONE_MIN = 40;      // minimum band that still gives a usable window
+const ZONE_MARGIN = 16;   // keep the band just off each gate seam
+const ZONE_TRICKS = [1, 2, 3, 4]; // trick ids cycled across gates (see Tricks.js TRICKS)
 
 function mulberry32(a) {
   return function () {
@@ -18,7 +22,11 @@ function mulberry32(a) {
 }
 
 export class Director {
-  constructor() { this.reset(); }
+  constructor() { this.zoneScale = 1; this.reset(); }
+
+  // Per-mode trick-band size multiplier (easy = full/forgiving, normal/hard =
+  // tighter window). Set by Environment.setMode; NOT cleared by reset().
+  setZoneScale(s) { this.zoneScale = s; }
 
   reset(seed) {
     this.rng = mulberry32(((seed ?? Math.random() * 1e9)) | 0);
@@ -33,9 +41,36 @@ export class Director {
     this.currentPieceName = null;   // for debug / future scoring
     this.pieceJustCleared = false;  // one-call signal (Phase 2 combo hook)
     this.inPiece = false;           // true while a set-piece is on screen (segment grading)
+
+    // Trick zones (optional gesture bands placed inside gates). headZone is the
+    // tag value (0 = none) for the sample produced this call; the rest schedule
+    // one band per gate that's long enough.
+    this.headZone = 0;
+    this.gateLen = INITIAL_GATE;
+    this.zoneStart = -1;            // sample position within the gate where the band starts
+    this.zoneEnd = -1;              // ...and ends (exclusive); -1 = no band this gate
+    this.zoneTrick = 0;            // trick id this band requires
+    this._zoneSeq = 0;            // cycles ZONE_TRICKS so each trick shows in turn
+    this._scheduleZone(INITIAL_GATE);
   }
 
   setLevel(level) { this.level = level; }
+
+  // Decide whether (and where) a trick band sits inside a gate of `len` samples.
+  // The band ADAPTS to the gate (shrinks toward ZONE_MIN) so zones keep appearing
+  // even at high levels where gates get short — a fixed length would vanish there.
+  _scheduleZone(len) {
+    this.gateLen = len;
+    const zl = Math.min(ZONE_LEN * this.zoneScale, len - 2 * ZONE_MARGIN);
+    if (zl >= ZONE_MIN * this.zoneScale) {
+      this.zoneStart = ((len - zl) / 2) | 0;
+      this.zoneEnd = this.zoneStart + zl;
+      this.zoneTrick = ZONE_TRICKS[this._zoneSeq % ZONE_TRICKS.length];
+      this._zoneSeq++;
+    } else {
+      this.zoneStart = -1; this.zoneEnd = -1;
+    }
+  }
 
   _gateLen() {
     const base = 260 - this.level * 11;        // long gates early, shorter later
@@ -53,6 +88,7 @@ export class Director {
   // One head sample: {fracL, fracR}.
   next(env) {
     this.pieceJustCleared = false;
+    this.headZone = 0;
     // We're navigating a piece whenever the active state is "piece" (the
     // clearing sample below is still part of the piece it completes).
     this.inPiece = this.active && this.state === "piece";
@@ -64,10 +100,17 @@ export class Director {
       if (this.gateLeft > 0) {
         this.gateLeft--;
         raw = env.gateSample();
+        // Emit the trick band when this gate sample falls inside the window.
+        if (this.zoneEnd > 0) {
+          const pos = this.gateLen - this.gateLeft; // 1..gateLen across the gate
+          if (pos >= this.zoneStart && pos < this.zoneEnd) this.headZone = this.zoneTrick;
+        }
       } else {
         const piece = this._pickPiece();
         if (!piece) {
-          this.gateLeft = this._gateLen();
+          const gl = this._gateLen();
+          this.gateLeft = gl;
+          this._scheduleZone(gl);
           raw = env.gateSample();
         } else {
           this.state = "piece";
@@ -86,7 +129,9 @@ export class Director {
       this.pieceIdx++;
       if (this.pieceIdx >= len) {
         this.state = "gate";
-        this.gateLeft = this._gateLen();
+        const gl = this._gateLen();
+        this.gateLeft = gl;
+        this._scheduleZone(gl);
         this.piece = null;
         this.currentPieceName = null;
         this.blendLeft = BLEND;

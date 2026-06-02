@@ -17,6 +17,11 @@ const RISK_RANGE = 70;    // px from the wall within the safe band that counts a
 const SEG_FORGIVE = 0.12;
 const SEG_TOLERANCE = 0.55;
 
+// Exhale super-state: chaining 3 tricks fills the flow meter and opens a brief
+// window where the two streams merge into one wide calm channel (the release
+// after the tension). Landing more tricks during it refills + extends it.
+const SUPER_DURATION = 6; // seconds
+
 // Per-mode tuning, ported from GameLogic.mm resetGame() + updateLevel().
 //
 // Combo / style multiplier (Phase 2). Tony-Hawk model: while both ships are
@@ -88,6 +93,15 @@ export class GameLogic {
     this.multiplier = 1;          // live style multiplier (1 .. comboMax)
     this.maxMultiplier = 1;       // peak reached this run (game-over stat)
     this.styleScore = 0;          // score earned from the multiplier above 1x
+
+    // Trick zones (optional gesture bands). Landing a trick fuels the flow meter;
+    // filling it triggers a payoff (the "exhale" super-state lands in pass 2).
+    this.superMeter = 0;          // 0..1, fills ~1/3 per landed trick
+    this.trickChain = 0;          // consecutive tricks landed
+    this.trickBang = false;       // one-frame: a trick just landed
+    this.superBang = false;       // one-frame: flow meter just filled
+    this.superActive = false;     // exhale super-state running?
+    this.superT = 0;              // seconds left in the exhale
     this.pendingClears = 0;       // clean set-piece clears awaiting reward
     this.clearBang = false;       // one-frame event flag (clean clear rewarded)
     this.inSegment = false;       // set by main: currently inside an authored piece
@@ -132,6 +146,29 @@ export class GameLogic {
   // applied in update() so the bump participates in the equilibrium/drag.
   registerClear(n = 1) { this.pendingClears += n; }
 
+  // Called by main when the player lands a trick inside a zone. Tricks live in a
+  // SEPARATE economy from the ×STYLE multiplier: they pay flat style points and
+  // fuel the flow meter, and are NEVER touched by wall hits — so brushing a wall
+  // can't undo trick progress. Filling the meter fires superBang (pass-1 payoff
+  // stub; pass 2 turns this into the exhale super-state).
+  registerTrick() {
+    this.trickChain += 1;
+    const reward = this.scoreIncrement * 12;
+    this.runScore += reward;
+    this.styleScore += reward;
+    this.superMeter = clamp(this.superMeter + 1 / 3 + 1e-3, 0, 1);
+    this.trickBang = true;
+    if (this.superMeter >= 0.999) {
+      this.superMeter = 0;
+      this.trickChain = 0;
+      this.superBang = true;
+      this.superActive = true;   // open (or extend) the exhale
+      this.superT = SUPER_DURATION;
+    }
+  }
+
+  get superProgress() { return this.superActive ? clamp(this.superT / SUPER_DURATION, 0, 1) : 0; }
+
   get bonusProgress() {
     return clamp(this.bonusCounter / this.amountForBonus, 0, 1);
   }
@@ -168,10 +205,14 @@ export class GameLogic {
   }
 
   // dt60: 60fps-normalized delta. fingerCount: active fingers (0-2).
-  update(dt60, fingerCount) {
+  // inZone: inside a trick zone — combat is suspended (no combo change, no damage)
+  // so attempting a trick can never hurt you (the zone is an optional dare).
+  update(dt60, fingerCount, inZone = false) {
     this.fingerLiftBang = false;
     this.bonusBang = false;
     this.clearBang = false;
+    this.trickBang = false;
+    this.superBang = false;
     if (this.gameOver) return;
     const dtSec = dt60 / 60;
 
@@ -183,7 +224,10 @@ export class GameLogic {
     // toward a target set by how hard you're playing — near-miss risk aims at
     // comboMax, safe-center aims at the low comboHold — and whatever you've
     // banked persists. It only drops on a hit (steep) or finger-lift (gentle).
-    if (anyHit) {
+    if (inZone) {
+      // Trick zone: combat frozen. The maneuver pulls ships off the walls, so we
+      // neither build nor break the combo here — the zone is a no-stakes dare.
+    } else if (anyHit) {
       // Steep decay toward 1x while in contact — never a hard reset, so a
       // quick correction keeps most of the combo; lingering on a wall kills it.
       this.multiplier = 1 + (this.multiplier - 1) * Math.pow(this.comboHitDecay, dt60);
@@ -219,9 +263,15 @@ export class GameLogic {
     }
     if (this.multiplier > this.maxMultiplier) this.maxMultiplier = this.multiplier;
 
+    // Count down the exhale super-state.
+    if (this.superActive) {
+      this.superT -= dtSec;
+      if (this.superT <= 0) { this.superT = 0; this.superActive = false; }
+    }
+
     // Scoring + bonus meter while safely in both lanes. The multiplier scales
     // the score rate; the portion above 1x is banked as style for the breakdown.
-    if (bothSafe && !anyHit) {
+    if (bothSafe && !anyHit && !inZone) {
       const base = this.scoreIncrement * dt60;
       this.runScore += base * this.multiplier;
       this.styleScore += base * (this.multiplier - 1);
@@ -236,8 +286,8 @@ export class GameLogic {
       this.bonusCounter = clamp(this.bonusCounter - 2 * dt60, 0, this.amountForBonus);
     }
 
-    // Wall-contact health drain, gated by timeBtwnHits.
-    if (anyHit) {
+    // Wall-contact health drain, gated by timeBtwnHits. Suspended in-zone.
+    if (anyHit && !inZone) {
       this.hitAccum += dtSec;
       if (this.hitAccum >= this.timeBtwnHits) {
         this.hitAccum = 0;
@@ -247,8 +297,8 @@ export class GameLogic {
       this.hitAccum = this.timeBtwnHits; // ready to ding immediately on next hit
     }
 
-    // Finger-lift penalty.
-    if (fingerCount < 2) {
+    // Finger-lift penalty. Suspended in-zone (a pinch keeps both fingers down).
+    if (fingerCount < 2 && !inZone) {
       this.fingLiftAccum += dtSec;
       if (this.fingLiftAccum >= this.fingLiftTime) {
         this.fingLiftAccum = 0;

@@ -9,6 +9,7 @@ import { ParticleSystem } from "./Particles.js";
 import { EnemyField } from "./Enemies.js";
 import { Backdrop } from "./Backdrop.js";
 import { AudioEngine } from "./Audio.js";
+import { TrickTracker, trickById, TRICKS, TRICK_LIST } from "./Tricks.js";
 import { addCommas } from "./util.js";
 
 const LEAD_OFFSET = 80;     // ships sit above the thumbs (ofApp triDisplace)
@@ -58,6 +59,18 @@ new p5((p) => {
   let prevClears = 0;            // last-seen env.pieceClears (delta = new clears)
   let prevMultInt = 1;           // last whole multiplier (detects milestone crossings)
   let comboFlashT = 0;           // multiplier-readout pulse (1 -> 0)
+  // trick zones
+  const tricks = new TrickTracker();
+  let timeScale = 1;             // global slow-mo factor (eased toward 0.35 in a zone)
+  let prevInZone = false;        // was the play line inside a zone last frame?
+  let zoneVis = 0;               // eased 0..1 for the in-zone screen wash
+  let zoneActiveNow = false;     // is the play line in a zone this frame? (HUD prompt)
+  let curTrickId = 0;            // trick id of the current zone (0 = none)
+  let curBand = null;            // on-screen trick band {yTop,yBot,trick} or null
+  let prevBandPresent = false;   // band-appeared edge detector
+  let telegraphConsumed = false; // has the current band's trick been landed? (hides the label)
+  let playLineY = null;          // avg ship y this frame (telegraph "passed" test)
+  let flowFlashT = 0;            // white->blue flash when FLOW gains (1 -> 0)
   // Style notification zone (top-right, under the multiplier): a short stack of
   // transient labels (segment grades, milestones) that explain the multiplier.
   let notes = [];                // {text, color:[r,g,b], t:1->0, big}
@@ -106,7 +119,18 @@ new p5((p) => {
   }
 
   p.draw = () => {
-    const dt60 = Math.min(p.deltaTime / 16.667, 6); // 60fps-normalized, clamped
+    const rawDt60 = Math.min(p.deltaTime / 16.667, 6); // 60fps-normalized, clamped
+    // Slow-mo: ease the world's time-scale toward 0.35 while the play line is in a
+    // trick zone (uses last frame's state — a 1-frame lag is imperceptible). Every
+    // system consumes this one dt60, so the whole world slows together; fingers
+    // (read in real time) stay responsive, giving generous time for the gesture.
+    // Once the trick is landed we release back to full speed even if still inside
+    // the band, so completing a trick snaps the pacing back up.
+    const slowing = prevInZone && state === STATE.PLAYING && !tricks.done;
+    const targetTS = slowing ? 0.35 : 1;
+    const tsRate = targetTS < timeScale ? 0.18 : 0.45; // ease into slow-mo, snap out of it
+    timeScale += (targetTS - timeScale) * Math.min(1, tsRate * rawDt60);
+    const dt60 = rawDt60 * timeScale;
 
     p.background(0);
 
@@ -129,6 +153,28 @@ new p5((p) => {
     const newClears = env.pieceClears - prevClears;
     prevClears = env.pieceClears;
     const tint = env.getLevelColor();
+
+    // Trick-zone state at the play line (the average y of the active ships). The
+    // band scrolls down with the world; "in zone" = a ship is over a tagged row.
+    let playY = null;
+    if (leftPt.y > -100) playY = leftPt.y;
+    if (rightPt.y > -100) playY = playY == null ? rightPt.y : (playY + rightPt.y) / 2;
+    const curTrick = state === STATE.PLAYING && playY != null ? env.zoneAt(playY) : 0;
+    const inZone = curTrick > 0;
+    zoneActiveNow = inZone;
+    curTrickId = curTrick;
+    playLineY = playY;
+    // Track the on-screen band; reset the "consumed" latch when a fresh band
+    // crests the top (so the telegraph hides for a band you've already done, but
+    // re-arms for the next one).
+    curBand = state === STATE.PLAYING ? env.zoneBandExtent() : null;
+    const bandPresent = !!curBand;
+    if (bandPresent && !prevBandPresent) telegraphConsumed = false;
+    prevBandPresent = bandPresent;
+    flowFlashT = Math.max(0, flowFlashT - 0.035 * rawDt60);
+    zoneVis += ((inZone ? 1 : 0) - zoneVis) * Math.min(1, 0.2 * rawDt60);
+    // Exhale: ease the channel-merge toward the logic super-state.
+    env.exhale += ((logic.superActive ? 1 : 0) - env.exhale) * Math.min(1, 0.12 * rawDt60);
     shake = Math.max(0, shake - 0.05 * dt60);
     flashV = Math.max(0, flashV - 0.05 * dt60);
     bannerT = Math.max(0, bannerT - dt60 / 60);
@@ -157,7 +203,36 @@ new p5((p) => {
       logic.inSegment = env.director.inPiece;
       if (newClears > 0) logic.registerClear(newClears);
 
-      logic.update(dt60, f.count);
+      // Feed the gesture recognizer (position-based; uses real wall-clock time).
+      // rawDiff (stable pointer order) lets it see a left/right swap for switchback.
+      const fh = input.sampleHistory(p.millis());
+      const raw = input.getRawPointers();
+      const rawDiff = raw.length >= 2 ? raw[0].x - raw[1].x : null;
+      tricks.update(inZone, curTrick, { count: fh.count, sep: fh.sep, rawDiff });
+
+      logic.update(dt60, f.count, inZone);
+
+      // Trick landed: pay it out + juice (registerTrick after update so its
+      // one-frame flags survive to the reads just below).
+      if (tricks.justSucceeded) {
+        logic.registerTrick();
+        comboFlashT = 1;
+        flowFlashT = 1;
+        telegraphConsumed = true;
+        shake = Math.min(1.2, shake + 0.2);
+        const tk = trickById(tricks.trickId);
+        pushNote((tk ? tk.label : "TRICK") + "!", tint, true);
+        audio.bonus();
+        for (const pt of [leftPt, rightPt]) {
+          if (pt.y > -100) particles.burst(pt.x, pt.y, { count: 22, color: tint, speed: 8, size: 7, life: 46, drag: 0.92 });
+        }
+      }
+      if (logic.superBang) {
+        pushNote("✦ EXHALE ✦", [170, 235, 255], true);
+        shake = Math.min(1.2, shake + 0.4);
+        backdrop.surge();
+        particles.burst(VW / 2, VH * 0.46, { count: 48, color: [170, 235, 255], speed: 13, size: 8, life: 58, drag: 0.93 });
+      }
 
       // Level-up flair.
       if (logic.level > lastLevel) {
@@ -212,6 +287,7 @@ new p5((p) => {
       if (countdownT >= COUNTDOWN_SEC) state = STATE.PLAYING;
     }
     prevLeftHit = logic.leftWallHit; prevRightHit = logic.rightWallHit;
+    prevInZone = inZone;
 
     const inGame = state === STATE.PLAYING || state === STATE.COUNTDOWN;
 
@@ -235,7 +311,7 @@ new p5((p) => {
       inGame && logic.leftWallHit, inGame && logic.rightWallHit
     );
 
-    if (state === STATE.PLAYING) enemies.draw();
+    if (state === STATE.PLAYING) { drawZoneBand(); enemies.draw(); }
 
     if (inGame) {
       player.draw(
@@ -260,8 +336,37 @@ new p5((p) => {
       p.rect(0, 0, VW, VH);
       p.pop();
     }
+    // Exhale bloom — a soft sustained wash while the super-state runs, breathing.
+    // In the final stretch it blinks so you feel the exhale ending without having
+    // to watch the meter.
+    if (env.exhale > 0.01) {
+      const sp = logic.superProgress; // 1 -> 0 over the window
+      let amp = 0.6 + 0.4 * Math.sin(p.millis() * 0.004);
+      if (logic.superActive && sp > 0 && sp < 0.32) {
+        const blink = 0.5 + 0.5 * Math.sin(p.millis() * 0.03);
+        amp *= 0.35 + 0.65 * blink;
+      }
+      p.push();
+      p.blendMode(p.ADD);
+      p.noStroke();
+      p.fill(120, 210, 255, 64 * env.exhale * amp);
+      p.rect(0, 0, VW, VH);
+      p.pop();
+    }
     drawVignette();
     p.image(scanlines, 0, 0, VW, VH);
+    // In-zone screen wash — a soft luminance inversion that eases in while you're
+    // inside a trick zone, reinforcing the slow-mo "different rules now" cue.
+    if (zoneVis > 0.01) {
+      p.push();
+      p.blendMode(p.DIFFERENCE);
+      p.noStroke();
+      p.fill(150 * zoneVis);
+      p.rect(0, 0, VW, VH);
+      p.pop();
+      p.blendMode(p.BLEND);
+    }
+    if (state === STATE.PLAYING) drawTrickTelegraph();
     drawHUD();
     if (bannerT > 0.001) drawLevelBanner();
     p.pop();
@@ -306,6 +411,38 @@ new p5((p) => {
       p.text("HEALTH", hx, hy - 4); resetTracking();
       p.fill(35); p.rect(hx, hy, hw, hh, 8);
       p.fill(hc[0], hc[1], hc[2]); p.rect(hx, hy, hw * frac, hh, 8);
+
+      // FLOW meter — 3 pips fed by landed tricks. While the exhale super-state
+      // runs, the row becomes a single draining EXHALE bar. Left, under HEALTH.
+      const fpN = 3, fpw = 78, fph = 12, fgap = 10, fx = hx, fy = 78;
+      const fullW = fpN * fpw + (fpN - 1) * fgap;
+      if (logic.superActive) {
+        const ending = logic.superProgress < 0.32;
+        const blink = ending ? 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 0.03)) : 1;
+        const br = (0.7 + 0.3 * Math.sin(t * 0.012)) * blink;
+        p.textAlign(p.LEFT, p.BOTTOM); p.fill(150, 235, 255, 255 * br); setFont(fontSolid, 13, 2);
+        p.text(ending ? "✦ EXHALE ENDING" : "✦ EXHALE", fx, fy - 4); resetTracking();
+        p.fill(35); p.rect(fx, fy, fullW, fph, 5);
+        p.fill(140, 225, 255, 255 * blink); p.rect(fx, fy, fullW * logic.superProgress, fph, 5);
+      } else {
+        p.textAlign(p.LEFT, p.BOTTOM); p.fill(150 + 105 * flowFlashT, 210 + 45 * flowFlashT, 235 + 20 * flowFlashT); setFont(fontSolid, 13, 1);
+        p.text("FLOW", fx, fy - 4); resetTracking();
+        // Fill flashes WHITE on a gain and fades back to blue, with a brief pop.
+        const fr = 150 + (255 - 150) * flowFlashT;
+        const fg = 220 + (255 - 220) * flowFlashT;
+        const fb = 245;
+        let fpx = fx;
+        for (let i = 0; i < fpN; i++) {
+          const ff = Math.max(0, Math.min(1, logic.superMeter * fpN - i));
+          p.fill(35); p.rect(fpx, fy, fpw, fph, 5);
+          if (ff > 0) {
+            const grow = 1 + 0.5 * flowFlashT * ff; // newest pip pops slightly
+            p.fill(fr, fg, fb);
+            p.rect(fpx, fy - (fph * (grow - 1)) / 2, fpw * ff, fph * grow, 5);
+          }
+          fpx += fpw + fgap;
+        }
+      }
 
       // === Right: SCORE BOOSTERS — the two things that grow your score, side
       //     by side. STYLE multiplier (scales the score rate) on top, the
@@ -377,6 +514,7 @@ new p5((p) => {
         resetTracking();
         ny += nt.big ? 34 : 28;
       }
+
     }
 
     if (state === STATE.COUNTDOWN) {
@@ -406,9 +544,12 @@ new p5((p) => {
       // Difficulty buttons.
       for (const b of MODE_BTN) drawModeButton(b);
 
-      setFont(fontSolid, 26, 4);
+      // Gesture legend (animated two-dot diagrams).
+      drawGestureLegend();
+
+      setFont(fontSolid, 24, 4);
       p.fill(120 + 120 * (0.5 + 0.5 * Math.sin(p.millis() / 350)));
-      p.text("TAP ANYWHERE TO START", VW / 2, VH * 0.84);
+      p.text("TAP ANYWHERE TO START", VW / 2, VH * 0.92);
       resetTracking();
     }
 
@@ -518,6 +659,124 @@ new p5((p) => {
     p.textAlign(p.CENTER, p.CENTER);
     p.textSize(Math.min(p.width, p.height) * 0.06);
     p.text("↻  rotate to landscape", p.width / 2, p.height / 2);
+    p.pop();
+  }
+
+  // The scrolling trick band — a translucent inverted slab, washed and edge-lit in
+  // the required trick's signature COLOR so each gesture reads at a glance. Drawn
+  // in the world pass so it scrolls with the scene.
+  function drawZoneBand() {
+    const ext = curBand;
+    if (!ext) return;
+    const h = ext.yBot - ext.yTop;
+    if (h < 1) return;
+    const tk = trickById(ext.trick);
+    const c = tk ? tk.color : [200, 220, 255];
+    p.push();
+    p.blendMode(p.DIFFERENCE);
+    p.noStroke();
+    p.fill(205);
+    p.rect(0, ext.yTop, VW, h);
+    p.pop();
+    p.push();
+    p.blendMode(p.ADD);
+    p.noStroke();
+    p.fill(c[0], c[1], c[2], 26); // soft color wash over the band body
+    p.rect(0, ext.yTop, VW, h);
+    p.stroke(c[0], c[1], c[2]);
+    p.strokeWeight(4);
+    p.line(0, ext.yTop, VW, ext.yTop);
+    p.line(0, ext.yBot, VW, ext.yBot);
+    p.pop();
+    p.blendMode(p.BLEND);
+  }
+
+  // Animated two-dot diagram that *performs* a gesture in a loop, so the motion is
+  // legible at a glance (especially switchback). Used on the approaching band and
+  // in the START-screen legend. halfW = max dot offset from cx.
+  function drawGestureDiagram(trickId, cx, cy, halfW, alpha = 1) {
+    const tk = trickById(trickId);
+    if (!tk) return;
+    const c = tk.color;
+    const t = (p.millis() % 1600) / 1600;            // 0..1 loop
+    const ph = 0.5 - 0.5 * Math.cos(2 * Math.PI * t); // single converge pulse 0->1->0
+    const ph2 = 0.5 - 0.5 * Math.cos(4 * Math.PI * t); // double pulse
+    const sMax = halfW, sMin = halfW * 0.16;
+    let xL, xR, yL = cy, yR = cy;
+    if (trickId === TRICKS.PINCH.id) { const s = sMax - (sMax - sMin) * ph; xL = cx - s; xR = cx + s; }
+    else if (trickId === TRICKS.SPREAD.id) { const s = sMin + (sMax - sMin) * ph; xL = cx - s; xR = cx + s; }
+    else if (trickId === TRICKS.DOUBLE.id) { const s = sMax - (sMax - sMin) * ph2; xL = cx - s; xR = cx + s; }
+    else if (trickId === TRICKS.SWITCHBACK.id) { const s = sMax * Math.cos(2 * Math.PI * t); xL = cx - s; xR = cx + s; yL = cy - halfW * 0.16; yR = cy + halfW * 0.16; }
+    else { xL = cx - sMax; xR = cx + sMax; }
+    const r = Math.max(4, halfW * 0.2);
+    p.push();
+    p.blendMode(p.ADD);
+    p.stroke(c[0], c[1], c[2], 55 * alpha); p.strokeWeight(2);
+    p.line(xL, yL, xR, yR);
+    p.noStroke();
+    for (const [x, y] of [[xL, yL], [xR, yR]]) {
+      p.fill(c[0], c[1], c[2], 80 * alpha); p.circle(x, y, r * 2.4);
+      p.fill(255, 255, 255, 235 * alpha); p.circle(x, y, r);
+    }
+    p.pop();
+    p.blendMode(p.BLEND);
+  }
+
+  // START-screen gesture legend — the four tricks, each with its live diagram,
+  // color-coded name, so players learn the vocabulary before playing.
+  function drawGestureLegend() {
+    const n = TRICK_LIST.length;
+    const cellW = 248, totalW = n * cellW, x0 = VW / 2 - totalW / 2;
+    const cy = VH * 0.78;
+    p.textAlign(p.CENTER, p.CENTER);
+    p.fill(150); setFont(fontSolid, 15, 3);
+    p.text("THE TRICKS — PERFORM THESE IN THE GLOWING ZONES", VW / 2, VH * 0.69); resetTracking();
+    for (let i = 0; i < n; i++) {
+      const tk = TRICK_LIST[i];
+      const cx = x0 + i * cellW + cellW / 2;
+      drawGestureDiagram(tk.id, cx, cy, 42, 1);
+      p.fill(tk.color[0], tk.color[1], tk.color[2]);
+      setFont(fontSolid, 17, 2);
+      p.text(tk.label, cx, cy + 40);
+      resetTracking();
+    }
+  }
+
+  // Trick telegraph — the required gesture's name rides just ahead of the band's
+  // leading edge as it descends, so you read it on approach (well before it
+  // reaches your thumbs), then it brightens with progress and confirms on success.
+  // Clamped into the upper-middle so it never sits between the thumbs.
+  function drawTrickTelegraph() {
+    const band = curBand;
+    if (!band) return;
+    const tk = trickById(band.trick);
+    if (!tk) return;
+    const active = zoneActiveNow; // player is inside this band
+    // Hide once the band has been completed (and you've left it) or has scrolled
+    // past the play line without being done — it's no longer "upcoming".
+    if (telegraphConsumed && !active) return;
+    if (!active && playLineY != null && band.yBot > playLineY + 20) return;
+
+    const ly = Math.max(VH * 0.20, Math.min(VH * 0.44, band.yBot - 24));
+    const c = tk.color;
+    p.push();
+    p.textAlign(p.CENTER, p.CENTER);
+    if (active && telegraphConsumed) {
+      setFont(fontDisplay, 48, 8);
+      p.fill(150, 245, 180, 255);
+      p.text("✔ NICE", VW / 2, ly);
+    } else {
+      const pr = active ? tricks.progress : 0;
+      const pulse = active ? (0.55 + 0.45 * pr) : (0.55 + 0.35 * Math.sin(p.millis() * 0.006));
+      // Animated diagram above, color-coded label below.
+      drawGestureDiagram(tk.id, VW / 2, ly - 6, 50, pulse);
+      setFont(fontSolid, 22, 3);
+      // White as you approach the trigger, settling into the trick's color.
+      const w = active ? pr : 0;
+      p.fill(c[0] + (255 - c[0]) * w, c[1] + (255 - c[1]) * w, c[2] + (255 - c[2]) * w, 255 * pulse);
+      p.text(tk.label, VW / 2, ly + 40);
+    }
+    resetTracking();
     p.pop();
   }
 
@@ -633,6 +892,9 @@ new p5((p) => {
       lastLevel = 0; flashV = 0; bannerT = 0; bonusFlashT = 0;
       comboFlashT = 0; notes = []; prevMultInt = 1; prevClears = env.pieceClears;
       countdownT = 0;
+      tricks.reset(); env.resetZones(); env.exhale = 0;
+      prevInZone = false; timeScale = 1; zoneVis = 0; zoneActiveNow = false; curTrickId = 0;
+      curBand = null; prevBandPresent = false; telegraphConsumed = false; flowFlashT = 0;
       env.prevLevel = -1;
       env.setLevel(0);
       env.director.reset();

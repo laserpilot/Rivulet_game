@@ -38,6 +38,9 @@ export class Environment {
     // Director (noise gate or authored set-piece). 0.5 = centered.
     this.fracL = new Float32Array(N).fill(0.5);
     this.fracR = new Float32Array(N).fill(0.5);
+    // Trick-zone tag per scroll row (0 = none, >0 = a tagged band), scrolled in
+    // lock-step with fracL/fracR by the Director's headZone.
+    this.zoneTag = new Float32Array(N).fill(0);
     this.leftCursor = 10.0;
     this.rightCursor = 50.0;
     this.director = new Director();
@@ -67,6 +70,7 @@ export class Environment {
     this.level = 0;
     this.prevLevel = -1;
     this.scrollAccum = 0;
+    this.exhale = 0; // 0..1 exhale super-state: streams merge into one wide channel
 
     // Mode difficulty modifiers (easy = wider/slower, hard = narrower/faster).
     this.modeSpeedMul = 1;
@@ -82,9 +86,9 @@ export class Environment {
   }
 
   setMode(mode) {
-    if (mode === "easy") { this.modeSpeedMul = 0.85; this.modeWidthMul = 1.4; }
-    else if (mode === "hard") { this.modeSpeedMul = 1.15; this.modeWidthMul = 0.82; }
-    else { this.modeSpeedMul = 1; this.modeWidthMul = 1; }
+    if (mode === "easy") { this.modeSpeedMul = 0.85; this.modeWidthMul = 1.4; this.director.setZoneScale(1.0); }
+    else if (mode === "hard") { this.modeSpeedMul = 1.15; this.modeWidthMul = 0.82; this.director.setZoneScale(0.6); }
+    else { this.modeSpeedMul = 1; this.modeWidthMul = 1; this.director.setZoneScale(0.7); }
   }
 
   setLevel(level) {
@@ -130,15 +134,49 @@ export class Environment {
   _shiftOnce() {
     const out = this.director.next(this); // {fracL, fracR}; advances noise cursors via gateSample
     if (this.director.pieceJustCleared) this.pieceClears++;
-    const fl = this.fracL, fr = this.fracR;
+    const fl = this.fracL, fr = this.fracR, zt = this.zoneTag;
+    const hz = this.director.headZone;
     if (!this.reverse) {
-      for (let i = N - 1; i > 0; i--) { fl[i] = fl[i - 1]; fr[i] = fr[i - 1]; }
-      fl[0] = out.fracL; fr[0] = out.fracR;
+      for (let i = N - 1; i > 0; i--) { fl[i] = fl[i - 1]; fr[i] = fr[i - 1]; zt[i] = zt[i - 1]; }
+      fl[0] = out.fracL; fr[0] = out.fracR; zt[0] = hz;
     } else {
-      for (let i = 0; i < N - 1; i++) { fl[i] = fl[i + 1]; fr[i] = fr[i + 1]; }
-      fl[N - 1] = out.fracL; fr[N - 1] = out.fracR;
+      for (let i = 0; i < N - 1; i++) { fl[i] = fl[i + 1]; fr[i] = fr[i + 1]; zt[i] = zt[i + 1]; }
+      fl[N - 1] = out.fracL; fr[N - 1] = out.fracR; zt[N - 1] = hz;
     }
   }
+
+  // Screen-y of scroll row i (matches _buildGeometry's py mapping).
+  _rowY(i) {
+    const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
+    return (i / N) * (VH + 20) * sa;
+  }
+
+  // Trick-zone tag at screen-y (nearest row); 0 if no band is there.
+  zoneAt(y) {
+    const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
+    let i = Math.round((y * N) / ((VH + 20) * sa));
+    if (i < 0) i = 0; else if (i > N - 1) i = N - 1;
+    return this.zoneTag[i];
+  }
+
+  // Screen-y extent {yTop, yBot, trick} of the on-screen trick band, or null.
+  // `trick` is the band's tag (trick id) for telegraphing which gesture is coming.
+  zoneBandExtent() {
+    let yTop = Infinity, yBot = -Infinity, trick = 0, found = false;
+    for (let i = 0; i < N; i++) {
+      if (this.zoneTag[i] > 0) {
+        const py = this._rowY(i);
+        if (py > VH + 30) break;
+        found = true;
+        trick = this.zoneTag[i];
+        if (py < yTop) yTop = py;
+        if (py > yBot) yBot = py;
+      }
+    }
+    return found ? { yTop, yBot, trick } : null;
+  }
+
+  resetZones() { this.zoneTag.fill(0); }
 
   // Sweep amplitude grows with the level's noiseAmpl (gentle/centered early,
   // full-canvas sweep later). Kept <= 1 so the gate fraction needs no clamping.
@@ -169,8 +207,11 @@ export class Environment {
       if (py > VH + 10) break;
 
       // Lane fractions in [0,1] (from the Director: noise gate or set-piece).
-      const tL = this.fracL[i];
-      const tR = this.fracR[i];
+      // During the exhale, ease both bands to the outer walls (tL->0, tR->1) so
+      // the center channel opens into one wide calm corridor — the release.
+      const ex = this.exhale;
+      const tL = ex > 0 ? this.fracL[i] * (1 - ex) : this.fracL[i];
+      const tR = ex > 0 ? this.fracR[i] * (1 - ex) + ex : this.fracR[i];
 
       // Left river occupies [wallLx, wallLx + W], wallLx in [0, leftWallMax].
       const wallLx = tL * leftWallMax;

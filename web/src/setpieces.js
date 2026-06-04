@@ -47,7 +47,9 @@ export const PIECES = [
     fn: (p) => ({ center: p, width: 0.5 }),
   },
 
-  // --- tier 3: ASYMMETRIC / conflicting (hands do different things) ---
+  // --- tier 3: ASYMMETRIC, GENTLE — the hands finally do DIFFERENT things, but
+  //     each motion stays smooth + readable. This is where "two different tasks
+  //     at once" starts (independent tracking, not mirror images). ---
   {
     name: "holdAndSlalom", tier: 3, length: 560, // one hand holds center, the other slaloms (swap)
     fn: (p, s) => {
@@ -56,8 +58,25 @@ export const PIECES = [
     },
   },
   {
-    name: "weaveVsSteps", tier: 3, length: 460, // left weaves smooth, right snaps in steps
-    fn: (p, s) => ({ fracL: band(tri(s / 150)), fracR: band(sq(s / 150 + 0.5)) }),
+    name: "canonSines", tier: 3, length: 600, // same sine, right trails a quarter-cycle (a chase)
+    fn: (p, s) => ({
+      fracL: band(0.5 + 0.5 * Math.sin((s / 230) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 230) * TAU - TAU / 4)),
+    }),
+  },
+  {
+    name: "twoSpeed", tier: 3, length: 600, // left slow sine, RIGHT at double frequency
+    fn: (p, s) => ({
+      fracL: band(0.5 + 0.5 * Math.sin((s / 260) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 130) * TAU)),
+    }),
+  },
+  {
+    name: "sineVsTriangle", tier: 3, length: 560, // left eases (sine), right constant-speed (triangle)
+    fn: (p, s) => ({
+      fracL: band(0.5 + 0.5 * Math.sin((s / 220) * TAU)),
+      fracR: band(tri(s / 220)),
+    }),
   },
   {
     name: "roll", tier: 3, length: 560, // center + width oscillate 90deg apart — a rolling feel
@@ -66,11 +85,35 @@ export const PIECES = [
       width: 0.18 + 0.5 * (0.5 + 0.5 * Math.sin((s / 200) * TAU + TAU / 4)),
     }),
   },
+
+  // --- tier 4: ASYMMETRIC, HARD — bigger frequency ratios + waveform conflicts.
+  //     The two hands genuinely fight each other (polyrhythm, smooth-vs-snap,
+  //     slow phase drift). ---
+  {
+    name: "weaveVsSteps", tier: 4, length: 460, // left weaves smooth, right snaps in steps
+    fn: (p, s) => ({ fracL: band(tri(s / 150)), fracR: band(sq(s / 150 + 0.5)) }),
+  },
+  {
+    name: "threeTwo", tier: 4, length: 600, // 3:2 polyrhythm — right runs 3 cycles per left's 2
+    fn: (p, s) => ({
+      fracL: band(0.5 + 0.5 * Math.sin((s / 240) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 160) * TAU)),
+    }),
+  },
+  {
+    name: "phaseDrift", tier: 4, length: 640, // near-equal freqs slip in and out of phase (a "beat")
+    fn: (p, s) => ({
+      fracL: band(0.5 + 0.5 * Math.sin((s / 200) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 172) * TAU)),
+    }),
+  },
 ];
 
 // Highest piece tier unlocked at a given level (new vocabulary as you progress).
+// Asymmetry (hands doing different things) now arrives at level 3, not 7.
 export function maxTier(level) {
-  if (level >= 7) return 3;
-  if (level >= 2) return 2;
-  return 1;
+  if (level >= 7) return 4;   // hard asymmetric: polyrhythm / smooth-vs-snap / phase drift
+  if (level >= 3) return 3;   // gentle asymmetric: hands do different smooth motions
+  if (level >= 2) return 2;   // opposite / symmetric (converge-diverge, sweeps)
+  return 1;                   // together basics
 }

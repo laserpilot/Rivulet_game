@@ -71,24 +71,6 @@ new p5((p) => {
   let telegraphConsumed = false; // has the current band's trick been landed? (hides the label)
   let playLineY = null;          // avg ship y this frame (telegraph "passed" test)
   let flowFlashT = 0;            // white->blue flash when FLOW gains (1 -> 0)
-  // Adaptive resolution: this game's heavy Canvas2D drawing can starve the frame
-  // (and thus input sampling) on slower GPUs / very high-DPI Android. If sustained
-  // FPS is low we step the pixel density down (4x fewer pixels at 2->1), which
-  // recovers framerate and touch responsiveness with only a slight softening.
-  let renderDensity = 2;
-  let perfAccumMs = 0, perfFrames = 0;
-  function maybeAdaptQuality() {
-    perfAccumMs += p.deltaTime; perfFrames++;
-    if (perfFrames < 90) return;            // ~1.5s window
-    const fps = 1000 / (perfAccumMs / perfFrames);
-    perfAccumMs = 0; perfFrames = 0;
-    if (fps < 50 && renderDensity > 1) {
-      renderDensity = renderDensity > 1.5 ? 1.5 : 1;
-      p.pixelDensity(renderDensity);
-      p.resizeCanvas(p.windowWidth, p.windowHeight);
-      computeTransform();
-    }
-  }
   // Style notification zone (top-right, under the multiplier): a short stack of
   // transient labels (segment grades, milestones) that explain the multiplier.
   let notes = [];                // {text, color:[r,g,b], t:1->0, big}
@@ -100,8 +82,7 @@ new p5((p) => {
   p.setup = () => {
     const c = p.createCanvas(p.windowWidth, p.windowHeight);
     c.elt.style.display = "block";
-    renderDensity = Math.min(p.displayDensity(), 2);
-    p.pixelDensity(renderDensity);
+    p.pixelDensity(Math.min(p.displayDensity(), 2)); // full crispness; no adaptive downscale
     env = new Environment(p);
     logic = new GameLogic();
     player = new Player(p);
@@ -146,7 +127,6 @@ new p5((p) => {
   }
 
   p.draw = () => {
-    maybeAdaptQuality();
     const rawDt60 = Math.min(p.deltaTime / 16.667, 6); // 60fps-normalized, clamped
     // Slow-mo: ease the world's time-scale toward 0.35 while the play line is in a
     // trick zone (uses last frame's state — a 1-frame lag is imperceptible). Every

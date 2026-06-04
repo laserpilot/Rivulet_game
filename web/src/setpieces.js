@@ -60,22 +60,22 @@ export const PIECES = [
   {
     name: "canonSines", tier: 3, length: 600, // same sine, right trails a quarter-cycle (a chase)
     fn: (p, s) => ({
-      fracL: band(0.5 + 0.5 * Math.sin((s / 230) * TAU)),
-      fracR: band(0.5 + 0.5 * Math.sin((s / 230) * TAU - TAU / 4)),
+      fracL: band(0.5 + 0.5 * Math.sin((s / 200) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 200) * TAU - TAU / 4)),
     }),
   },
   {
     name: "twoSpeed", tier: 3, length: 600, // left slow sine, RIGHT at double frequency
     fn: (p, s) => ({
-      fracL: band(0.5 + 0.5 * Math.sin((s / 260) * TAU)),
-      fracR: band(0.5 + 0.5 * Math.sin((s / 130) * TAU)),
+      fracL: band(0.5 + 0.5 * Math.sin((s / 220) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 110) * TAU)),
     }),
   },
   {
     name: "sineVsTriangle", tier: 3, length: 560, // left eases (sine), right constant-speed (triangle)
     fn: (p, s) => ({
-      fracL: band(0.5 + 0.5 * Math.sin((s / 220) * TAU)),
-      fracR: band(tri(s / 220)),
+      fracL: band(0.5 + 0.5 * Math.sin((s / 190) * TAU)),
+      fracR: band(tri(s / 190)),
     }),
   },
   {
@@ -91,20 +91,20 @@ export const PIECES = [
   //     slow phase drift). ---
   {
     name: "weaveVsSteps", tier: 4, length: 460, // left weaves smooth, right snaps in steps
-    fn: (p, s) => ({ fracL: band(tri(s / 150)), fracR: band(sq(s / 150 + 0.5)) }),
+    fn: (p, s) => ({ fracL: band(tri(s / 125)), fracR: band(sq(s / 125 + 0.5)) }),
   },
   {
     name: "threeTwo", tier: 4, length: 600, // 3:2 polyrhythm — right runs 3 cycles per left's 2
     fn: (p, s) => ({
-      fracL: band(0.5 + 0.5 * Math.sin((s / 240) * TAU)),
-      fracR: band(0.5 + 0.5 * Math.sin((s / 160) * TAU)),
+      fracL: band(0.5 + 0.5 * Math.sin((s / 170) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 113.3) * TAU)),
     }),
   },
   {
     name: "phaseDrift", tier: 4, length: 640, // near-equal freqs slip in and out of phase (a "beat")
     fn: (p, s) => ({
-      fracL: band(0.5 + 0.5 * Math.sin((s / 200) * TAU)),
-      fracR: band(0.5 + 0.5 * Math.sin((s / 172) * TAU)),
+      fracL: band(0.5 + 0.5 * Math.sin((s / 155) * TAU)),
+      fracR: band(0.5 + 0.5 * Math.sin((s / 133) * TAU)),
     }),
   },
 ];

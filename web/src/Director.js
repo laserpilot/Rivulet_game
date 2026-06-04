@@ -78,8 +78,14 @@ export class Director {
     return Math.round(v * (0.7 + 0.6 * this.rng()));
   }
 
-  _pickPiece() {
-    const tier = maxTier(this.level);
+  _pickPiece(env) {
+    let tier = maxTier(this.level);
+    // Width-aware: a narrow playable band + a hard piece = unfair luck-of-the-draw.
+    // Cap the piece tier down as the effective band gets thin, so thin stretches
+    // (level 12, thin endless rolls, hard mode) lean toward readable pieces.
+    const W = env.safeWidth * env.modeWidthMul;
+    if (W < 90) tier = Math.min(tier, 2);        // very thin: symmetric/together only
+    else if (W < 115) tier = Math.min(tier, 3);  // thin: no hard polyrhythms (tier 4)
     const pool = PIECES.filter((pc) => pc.tier <= tier);
     if (!pool.length) return null;
     return pool[(this.rng() * pool.length) | 0];
@@ -106,7 +112,7 @@ export class Director {
           if (pos >= this.zoneStart && pos < this.zoneEnd) this.headZone = this.zoneTrick;
         }
       } else {
-        const piece = this._pickPiece();
+        const piece = this._pickPiece(env);
         if (!piece) {
           const gl = this._gateLen();
           this.gateLeft = gl;

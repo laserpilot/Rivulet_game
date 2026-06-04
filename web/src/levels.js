@@ -21,8 +21,9 @@ export const LEVELS = [
   { noiseAmt: 0.01,  noiseAmpl: 1100, speedAdv: 12,   safeWidth: 150, leftOffset: 50,  rightOffset: 700,  hue: 330, reverse: false },
   { noiseAmt: 0.01,  noiseAmpl: 1050, speedAdv: 13,   safeWidth: 150, leftOffset: 50,  rightOffset: 1000, hue: 300, reverse: false },
   { noiseAmt: 0.03,  noiseAmpl: 600,  speedAdv: 14,   safeWidth: 150, leftOffset: 400, rightOffset: 1100, hue: 280, reverse: false },
-  // L12 — really thin lines
-  { noiseAmt: 0.017, noiseAmpl: 500,  speedAdv: 12,   safeWidth: 75,  leftOffset: 100, rightOffset: 900,  hue: 260, reverse: false },
+  // L12 — really thin lines (still the thinnest level, but 75 made survival pure
+  // luck-of-the-piece; 95 keeps it brutal without being a coin-flip)
+  { noiseAmt: 0.017, noiseAmpl: 500,  speedAdv: 12,   safeWidth: 95,  leftOffset: 100, rightOffset: 900,  hue: 260, reverse: false },
   // L13 — suddenly reverse direction
   { noiseAmt: 0.03,  noiseAmpl: 700,  speedAdv: 11,   safeWidth: 150, leftOffset: 400, rightOffset: 1100, hue: 200, reverse: true },
   // L14 — return to normal direction
@@ -59,6 +60,8 @@ export function levelTarget(level) {
     leftOffset,
     rightOffset,
     hue: (level * 47) % 360,
-    reverse: false,
+    // Reversals recur past the table (the level-13 mind-bender, but forever):
+    // first at 17, then every 6 levels. Deterministic so a level is stable.
+    reverse: level >= 17 && (level - 17) % 6 === 0,
   };
 }

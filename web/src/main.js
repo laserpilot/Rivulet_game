@@ -1,7 +1,7 @@
 // main.js — p5 instance: virtual-canvas transform, state machine, HUD.
 // Port of ofApp.mm orchestration. State: START -> COUNTDOWN -> PLAYING -> GAMEOVER.
 
-import { Environment, VW, VH } from "./Environment.js";
+import { Environment, VW, VH, setVirtualWidth } from "./Environment.js";
 import { GameLogic, MODES, MODE_ORDER } from "./GameLogic.js";
 import { Player } from "./Player.js";
 import { Input } from "./Input.js";
@@ -71,6 +71,24 @@ new p5((p) => {
   let telegraphConsumed = false; // has the current band's trick been landed? (hides the label)
   let playLineY = null;          // avg ship y this frame (telegraph "passed" test)
   let flowFlashT = 0;            // white->blue flash when FLOW gains (1 -> 0)
+  // Adaptive resolution: this game's heavy Canvas2D drawing can starve the frame
+  // (and thus input sampling) on slower GPUs / very high-DPI Android. If sustained
+  // FPS is low we step the pixel density down (4x fewer pixels at 2->1), which
+  // recovers framerate and touch responsiveness with only a slight softening.
+  let renderDensity = 2;
+  let perfAccumMs = 0, perfFrames = 0;
+  function maybeAdaptQuality() {
+    perfAccumMs += p.deltaTime; perfFrames++;
+    if (perfFrames < 90) return;            // ~1.5s window
+    const fps = 1000 / (perfAccumMs / perfFrames);
+    perfAccumMs = 0; perfFrames = 0;
+    if (fps < 50 && renderDensity > 1) {
+      renderDensity = renderDensity > 1.5 ? 1.5 : 1;
+      p.pixelDensity(renderDensity);
+      p.resizeCanvas(p.windowWidth, p.windowHeight);
+      computeTransform();
+    }
+  }
   // Style notification zone (top-right, under the multiplier): a short stack of
   // transient labels (segment grades, milestones) that explain the multiplier.
   let notes = [];                // {text, color:[r,g,b], t:1->0, big}
@@ -82,7 +100,8 @@ new p5((p) => {
   p.setup = () => {
     const c = p.createCanvas(p.windowWidth, p.windowHeight);
     c.elt.style.display = "block";
-    p.pixelDensity(Math.min(p.displayDensity(), 2));
+    renderDensity = Math.min(p.displayDensity(), 2);
+    p.pixelDensity(renderDensity);
     env = new Environment(p);
     logic = new GameLogic();
     player = new Player(p);
@@ -108,6 +127,14 @@ new p5((p) => {
   };
 
   function computeTransform() {
+    // Widen the virtual canvas to the device aspect (capped) so it fills the
+    // screen — no more pillar-box bars eating play space on modern phones. On
+    // screens narrower than the 1136:640 floor we still letterbox as before.
+    if (p.width > 0 && p.height > 0) setVirtualWidth(VH * (p.width / p.height));
+    // Re-center the START mode buttons for the (now possibly wider) canvas — their
+    // x was computed once at import against the old width.
+    const total = 3 * 220 + 2 * 26, x0 = VW / 2 - total / 2;
+    MODE_BTN.forEach((b, i) => { b.x = x0 + i * (220 + 26); });
     scale = Math.min(p.width / VW, p.height / VH);
     tx = (p.width - VW * scale) / 2;
     ty = (p.height - VH * scale) / 2;
@@ -119,6 +146,7 @@ new p5((p) => {
   }
 
   p.draw = () => {
+    maybeAdaptQuality();
     const rawDt60 = Math.min(p.deltaTime / 16.667, 6); // 60fps-normalized, clamped
     // Slow-mo: ease the world's time-scale toward 0.35 while the play line is in a
     // trick zone (uses last frame's state — a 1-frame lag is imperceptible). Every
@@ -449,36 +477,58 @@ new p5((p) => {
       //     survival BONUS meter (flat +lumps over time) right beneath it. =====
       const rx = VW - 30; // right edge for right-aligned text
       const mult = logic.multiplier;
-      const norm = logic.comboMax > 1 ? (mult - 1) / (logic.comboMax - 1) : 0; // 0..1
-      const hot = Math.min(1, norm + 0.5 * comboFlashT);
+      const num = "x" + mult.toFixed(1);
+      const norm = logic.comboMax > 1 ? (mult - 1) / (logic.comboMax - 1) : 0; // 0..1 vs mode cap
+      // HEAT on an ABSOLUTE scale so it reads the same in every mode: ~1x is cool
+      // and average, 2x is hot, 3x+ is exceptional. Drives whiteness + a growing
+      // chromatic-aberration jitter so a high multiplier looks like it's on fire.
+      const heat = Math.min(1, Math.max(0, (mult - 1) / 2.4));
+      const flash = comboFlashT;
+      const cw = Math.min(1, heat + 0.5 * flash); // core whiteness
       const mc = [
-        tint[0] + (255 - tint[0]) * hot,
-        tint[1] + (255 - tint[1]) * hot,
-        tint[2] + (255 - tint[2]) * hot,
+        tint[0] + (255 - tint[0]) * cw,
+        tint[1] + (255 - tint[1]) * cw,
+        tint[2] + (255 - tint[2]) * cw,
       ];
-      const mSize = (44 + 20 * norm) * (1 + 0.16 * comboFlashT);
+      const mSize = (40 + 12 * norm) * (1 + 0.14 * flash);
       const mAlpha = mult < 1.05 ? 110 : 255;
       p.textAlign(p.RIGHT, p.TOP);
-      if (norm > 0.02 || comboFlashT > 0.01) { // additive glow underlay
+      // Chromatic-aberration fringe — R/G/B split with per-frame jitter that grows
+      // with heat (spikes on a flash). Only the FRINGE jitters; the core stays
+      // crisp and readable. Drawn additively behind the core.
+      const hot = Math.max(heat, flash * 0.6);
+      if (hot > 0.05) {
+        const ca = 2 + hot * 7;
+        const jx = (Math.random() * 2 - 1) * hot * 3;
+        const jy = (Math.random() * 2 - 1) * hot * 2.2;
         p.push();
         p.blendMode(p.ADD);
         setFont(fontDisplay, mSize, 3);
-        p.fill(mc[0], mc[1], mc[2], (50 + 110 * norm) * (0.4 + 0.6 * comboFlashT) + 40 * norm);
-        p.text("x" + mult.toFixed(1), rx, 6);
+        p.fill(255, 45, 75, 200 * hot); p.text(num, rx - ca + jx, 6 + jy);
+        p.fill(60, 255, 150, 110 * hot); p.text(num, rx + jx * 0.5, 6 - jy);
+        p.fill(55, 135, 255, 200 * hot); p.text(num, rx + ca + jx, 6 - jy);
+        p.pop();
+      }
+      if (heat > 0.02 || flash > 0.01) { // soft glow underlay
+        p.push();
+        p.blendMode(p.ADD);
+        setFont(fontDisplay, mSize, 3);
+        p.fill(mc[0], mc[1], mc[2], (40 + 120 * heat) * (0.4 + 0.6 * flash) + 40 * heat);
+        p.text(num, rx, 6);
         p.pop();
       }
       setFont(fontDisplay, mSize, 3);
       p.fill(mc[0], mc[1], mc[2], mAlpha);
-      p.text("x" + mult.toFixed(1), rx, 6);
+      p.text(num, rx, 6);
       resetTracking();
-      // Caption so it's clear this multiplies the SCORE.
-      p.textAlign(p.RIGHT, p.TOP); setFont(fontSolid, 13, 2);
-      p.fill(mc[0], mc[1], mc[2], 170);
-      p.text("STYLE × SCORE", rx, 82);
+      // Caption — tucked just under the number (was floating low over the bonus).
+      p.textAlign(p.RIGHT, p.TOP); setFont(fontSolid, 12, 2);
+      p.fill(mc[0], mc[1], mc[2], 165);
+      p.text("STYLE × SCORE", rx, 60);
       resetTracking();
 
-      // Bonus meter (survival lumps) — grouped directly under the multiplier.
-      const bw = 230, bh = 14, bx = rx - bw, by = 110;
+      // Bonus meter (survival lumps) — pulled up under the caption with a clear gap.
+      const bw = 230, bh = 14, bx = rx - bw, by = 98;
       const prog = logic.bonusProgress;
       p.textAlign(p.RIGHT, p.BOTTOM); p.fill(255, 225, 140); setFont(fontSolid, 13, 1);
       p.text("BONUS  x" + logic.bonusAchievedTotal, rx, by - 4); resetTracking();
@@ -498,13 +548,13 @@ new p5((p) => {
         const pulse = 0.55 + 0.45 * Math.sin(t * 0.012);
         p.textAlign(p.RIGHT, p.TOP); setFont(fontSolid, 17, 2);
         p.fill(tint[0], tint[1], tint[2], 255 * pulse);
-        p.text("▲ NEAR MISS", rx, 138);
+        p.text("▲ NEAR MISS", rx, 120);
         resetTracking();
       }
 
       // Notification stack (segment grades, milestones, bonus lumps) — newest
       // on top, fades. One place for every "your score went up" event.
-      let ny = 166;
+      let ny = 148;
       for (const nt of notes) {
         const a = Math.min(1, nt.t * 1.6);
         p.textAlign(p.RIGHT, p.TOP);

@@ -7,8 +7,16 @@ import { signedNoise, Tween, clamp, map } from "./util.js";
 import { levelTarget } from "./levels.js";
 import { Director } from "./Director.js";
 
-export const VW = 1136; // virtual width  (landscape)
+// Virtual height is fixed; virtual WIDTH adapts to the device aspect ratio so the
+// canvas fills modern (wider) phones instead of pillar-boxing to a 2015-era 16:9.
+// 1136 (iPhone 6-era) is the floor so it never gets narrower than the original.
+export let VW = 1136;   // virtual width  (landscape) — see setVirtualWidth()
 export const VH = 640;  // virtual height
+export const VW_MIN = 1136;
+export const VW_MAX = 1700; // cap so ultra-wide screens don't stretch the HUD absurdly
+export function setVirtualWidth(w) {
+  VW = Math.round(Math.max(VW_MIN, Math.min(VW_MAX, w)));
+}
 const N = 500;          // noise samples per side (nLeftNoise / nRightNoise)
 const NOISE_STEP = 0.4; // fixed value-scale (the original's noiseStep member)
 const NUM_WALLS = 9;    // layered offset copies for the depth/parallax look
@@ -145,16 +153,20 @@ export class Environment {
     }
   }
 
+  // Sub-row scroll offset (same as _buildGeometry) so zone visuals/queries glide
+  // smoothly with the walls instead of juddering under slow-mo.
+  _sub() { return (this.reverse ? -1 : 1) * this.scrollAccum; }
+
   // Screen-y of scroll row i (matches _buildGeometry's py mapping).
   _rowY(i) {
     const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
-    return (i / N) * (VH + 20) * sa;
+    return ((i + this._sub()) / N) * (VH + 20) * sa;
   }
 
   // Trick-zone tag at screen-y (nearest row); 0 if no band is there.
   zoneAt(y) {
     const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
-    let i = Math.round((y * N) / ((VH + 20) * sa));
+    let i = Math.round((y * N) / ((VH + 20) * sa) - this._sub());
     if (i < 0) i = 0; else if (i > N - 1) i = N - 1;
     return this.zoneTag[i];
   }
@@ -198,12 +210,18 @@ export class Environment {
     this.wallR.length = 0; this.innerR.length = 0;
     const sa = Math.max(0.5, this.speedAdv * this.modeSpeedMul);
 
+    // Sub-row scroll offset: slide the whole field by the pending fractional row
+    // so motion stays continuous BETWEEN the integer buffer shifts. Without this,
+    // slow-mo (which only shifts a row every few frames) reads as a framerate
+    // stutter rather than smooth slow motion.
+    const sub = (this.reverse ? -1 : 1) * this.scrollAccum;
+
     // Band width, clamped so two bands + the min channel always fit on-screen.
     const W = clamp(this.safeWidth * this.modeWidthMul, 40, (VW - MIN_CHANNEL) / 2 - 10);
     const leftWallMax = VW - 2 * W - MIN_CHANNEL; // keeps the right band on-screen
 
     for (let i = 0; i < N - 1; i++) {
-      const py = Math.abs(((i / N) * (VH + 20)) * sa);
+      const py = Math.abs((((i + sub) / N) * (VH + 20)) * sa);
       if (py > VH + 10) break;
 
       // Lane fractions in [0,1] (from the Director: noise gate or set-piece).

@@ -21,8 +21,11 @@ export class Input {
       this.pointers.set(e.pointerId, { x: e.clientX - r.left, y: e.clientY - r.top });
     };
     const clear = (e) => this.pointers.delete(e.pointerId);
-    canvasEl.addEventListener("pointerdown", (e) => { set(e); e.preventDefault(); });
-    canvasEl.addEventListener("pointermove", (e) => { if (this.pointers.has(e.pointerId)) set(e); });
+    // {passive:false} + preventDefault on move is important on Android Chrome:
+    // otherwise the browser may treat the (esp. second) touch as a pan/zoom gesture
+    // and throttle/delay its pointermove events, so the second finger "lags".
+    canvasEl.addEventListener("pointerdown", (e) => { set(e); e.preventDefault(); }, { passive: false });
+    canvasEl.addEventListener("pointermove", (e) => { if (this.pointers.has(e.pointerId)) { set(e); e.preventDefault(); } }, { passive: false });
     canvasEl.addEventListener("pointerup", clear);
     canvasEl.addEventListener("pointercancel", clear);
     canvasEl.addEventListener("pointerleave", clear);

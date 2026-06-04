@@ -1,5 +1,7 @@
 # Rivulet
 
+**▶ [Play it in your browser](https://laserpilot.github.io/Rivulet_game/)** — best on a phone, held in landscape with two thumbs.
+
 A two-finger, landscape endless runner — a homage to *Super Hexagon* and other
 brutally difficult games. Keep a fingertip inside each of two narrow, wandering
 "safe streams" while the rivers escalate. Touch a wall or lift a finger and your
